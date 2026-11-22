@@ -9,3 +9,6 @@ interface ImportMetaEnv {
 interface ImportMeta {
   readonly env: ImportMetaEnv;
 }
+
+/** ビルド時に vite.config.ts の define で埋め込むビルド情報（日本時間のビルド日時とコミット）。 */
+declare const __BUILD_INFO__: { label: string; commit: string };

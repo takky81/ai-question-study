@@ -86,3 +86,13 @@ describe('AppLayout', () => {
     expect(screen.getByText('出題画面')).toBeInTheDocument();
   });
 });
+
+describe('AppLayout のビルド情報', () => {
+  it('ヘッダーにビルド日時を表示し、ツールチップにコミットを持つ', () => {
+    renderLayout(vi.fn().mockResolvedValue(undefined));
+    const header = screen.getByRole('banner');
+    const label = within(header).getByText(__BUILD_INFO__.label);
+    expect(label).toHaveAttribute('title', `commit ${__BUILD_INFO__.commit}`);
+    expect(__BUILD_INFO__.label).toMatch(/^\d{4}\.\d{2}\.\d{2} \d{2}:\d{2}$/);
+  });
+});

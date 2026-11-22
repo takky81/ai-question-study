@@ -70,9 +70,14 @@ export function AppLayout({ navItems, onSignOut }: Props): ReactElement {
     <div className="flex min-h-dvh min-w-0 flex-col bg-bg text-text">
       <header className="sticky top-0 z-20 border-b border-border bg-surface">
         <div className="flex min-w-0 items-center justify-between gap-2 px-4 py-2">
-          <Link to="/" className="tap-target focus-ring flex min-w-0 items-center rounded font-bold break-words">
-            {APP_NAME}
-          </Link>
+          <div className="flex min-w-0 items-baseline gap-2">
+            <Link to="/" className="tap-target focus-ring flex min-w-0 items-center rounded font-bold break-words">
+              {APP_NAME}
+            </Link>
+            <span className="shrink-0 text-xs text-muted" title={`commit ${__BUILD_INFO__.commit}`}>
+              {__BUILD_INFO__.label}
+            </span>
+          </div>
           <div className="hidden lg:flex">{logoutButton}</div>
           <button
             ref={menuButtonRef}
