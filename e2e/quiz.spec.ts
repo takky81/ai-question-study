@@ -143,6 +143,8 @@ let retrySubject: { id: string; name: string };
 let retryQuestion: string;
 let uiSubject: { id: string; name: string };
 let handSubject: { id: string; name: string };
+let guessWrongSubject: { id: string; name: string };
+let guessWrongQuestion: string;
 
 test.beforeAll(async ({}, testInfo) => {
   run = `${NAME_PREFIX}${testInfo.project.name}-${Date.now()}`;
@@ -187,6 +189,10 @@ test.beforeAll(async ({}, testInfo) => {
   const hk = await createKeyword(handSubject.id, '配置語');
   await createQuestion(handSubject.id, '配置問1', [hk]);
   await createQuestion(handSubject.id, '配置問2', [hk]);
+
+  guessWrongSubject = await createSubject('推測誤答');
+  const gk = await createKeyword(guessWrongSubject.id, '推測語');
+  guessWrongQuestion = await createQuestion(guessWrongSubject.id, '推問', [gk]);
 });
 
 test.afterAll(async () => {
@@ -345,6 +351,20 @@ test.describe('範囲選択から終了まで', () => {
     await page.getByRole('link', { name: '範囲選択へ戻る' }).click();
     await expect(treeItem(page, '中')).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByText('出題対象 3 問（未出題 0 問）')).toBeVisible();
+  });
+
+  test('「？」エリアで不正解なら guessable を選択済みにせず、記録もしない（4.4、7.7）', async ({ page }) => {
+    await openPlay(page, guessWrongSubject.id);
+    await expect(page.getByRole('heading', { name: '推問', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: '推測で解答: 推問の誤答', exact: true }).click();
+    await expect(choiceItem(page, '推問の誤答')).toHaveClass(/mark-incorrect/);
+    await expect(choiceItem(page, '推問の正解')).toHaveClass(/mark-correct/);
+    await expect(statsBar(page)).toContainText('正答 0 / 出題 1（0%）');
+    await waitSaved(page);
+    await expect(page.getByRole('region', { name: '問題フラグ' })).toBeVisible();
+    await expect(page.getByRole('checkbox', { name: '知識がなくても推測で解ける' })).not.toBeChecked();
+    expect(openFlags(guessWrongQuestion)).toEqual([]);
+    expect(answerCount(guessWrongQuestion)).toBe(1);
   });
 
   test('「わからない」の ○×、フラグの自動保存・空白コメント・次へ直前の入力・再読み込み後の選択済み・保存失敗と再試行', async ({
