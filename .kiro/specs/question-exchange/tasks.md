@@ -317,7 +317,7 @@
   - _Boundary: src/features/exchange/DiffPreview.tsx, ImportPanel.tsx_
   - _Requirements: 16.4, 16.5, 16.6, 16.7, 16.11, 16.14_
 
-- [ ] 10.5 問題生成 skill とフォーマット文書をリセットの指定に合わせる
+- [x] 10.5 問題生成 skill とフォーマット文書をリセットの指定に合わせる
   - `exchange-format.md` に `resetHistory` の意味・既定値・`update` 専用・元に戻せないこと・プレビューで変えられることを書き、例の JSON に1件加える。SKILL.md に指定の基準（問い方・正解・種別・問題文の意味が変わった問題と、未解消の `guessable` がある問題）、自己点検、報告（件数と問題ごとの理由）を加える
   - 完了: `formatDoc.test.ts`（`resetHistory` が文書に現れ、例が `parseImportFile` で `ok: true`）と `skillDoc.test.ts`（基準と報告の記述）が通る
   - _Depends: 10.2_

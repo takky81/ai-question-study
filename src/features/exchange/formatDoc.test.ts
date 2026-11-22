@@ -30,6 +30,13 @@ describe('exchange-format.md', () => {
     expect(doc).toMatch(/in that choice's own explanation/);
   });
 
+  it('解答履歴のリセット resetHistory の規則を示す（16.1、16.2、17.1）', () => {
+    expect(doc).toMatch(/`resetHistory`[^\n]*boolean/);
+    expect(doc).toMatch(/only in `questions\.update`/);
+    expect(doc).toMatch(/irreversibl/);
+    expect(doc).toMatch(/unchanged[^\n]*warning|warning[^\n]*unchanged/);
+  });
+
   it('未出題の条件 attempted が現れない（1.6）', () => {
     expect(doc).not.toContain('`attempted`');
   });
@@ -48,5 +55,10 @@ describe('example-import.json', () => {
     for (const list of [keywords.add, keywords.rename, keywords.move, questions.update, questions.create, questions.disable]) {
       expect(list.length).toBeGreaterThan(0);
     }
+  });
+
+  it('update の1件に resetHistory: true を含む（17.1）', () => {
+    if (!result.ok) throw new Error('parse failed');
+    expect(result.value.questions.update.some((q) => q.resetHistory === true)).toBe(true);
   });
 });

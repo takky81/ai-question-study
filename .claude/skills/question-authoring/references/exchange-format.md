@@ -131,6 +131,14 @@ The question content consists of the following fields. All of them are required.
 | `keywords` | keyword reference array | Linked keywords (at least one) |
 | `choices` | array | The complete set of choices, in display order |
 
+Only an `update` element may also carry the following field.
+
+| Field | Type | Requirement | Meaning |
+| --- | --- | --- | --- |
+| `resetHistory` | boolean | optional | Reset the question's answer history. Defaults to `false` |
+
+`resetHistory` may appear only in `questions.update` elements; writing it in `create` or `disable` is a validation error. When it is `true`, applying the import deletes that question's answer records and its review-schedule (SRS) state. This is irreversible. The question's flags are kept. The owner can turn the reset on or off per question in the diff preview before applying. If the question's content is unchanged, `resetHistory` is ignored with a warning.
+
 Every choice element requires `body` (string), `explanation` (string), and `isCorrect` (boolean). For `explanation`, `""` means no explanation. Only choices inside `update` may also carry the `id` of an existing choice.
 
 ### Choices: full listing and IDs

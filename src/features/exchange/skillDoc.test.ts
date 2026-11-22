@@ -70,6 +70,17 @@ describe('question-authoring SKILL.md', () => {
     expect(skill).toContain('「「LSMT」は実在しない語である。」');
   });
 
+  it('解答履歴のリセットを付ける基準と付けない場合を示す（17.1〜17.5）', () => {
+    expect(skill).toContain('"resetHistory": true');
+    expect(skill).toMatch(/resetHistory[\s\S]*`guessable`/);
+    expect(skill).toMatch(/distractor/);
+    expect(skill).toMatch(/`resetHistory` only on `update`|`resetHistory` appears only in `update`/);
+  });
+
+  it('報告にリセットした問題の数と理由を含める（17.5）', () => {
+    expect(skill.toLowerCase()).toContain('questions with `resethistory`');
+  });
+
   it('書き出し先と出力日時の記録を定める', () => {
     expect(skill).toContain('.import.json');
     expect(skill).toContain('basedOnExportedAt');

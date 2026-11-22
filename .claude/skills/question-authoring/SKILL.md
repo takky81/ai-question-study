@@ -93,6 +93,7 @@ Then continue with Step 5.
 - References (see `references/exchange-format.md`):
   - Refer to existing keywords and questions by `id`; refer to keywords new in this file by `tempKey` (for example `kw-...`). Give new questions a `tempKey` such as `q-...`
   - In `update`, list the complete set of choices after the update. A choice whose meaning stays the same keeps its `id`. A choice whose meaning changes is written without an `id`, as a new choice. Never reuse an existing choice `id` for a choice with a different meaning
+  - Answer history reset: set `"resetHistory": true` on an `update` element when the change alters what knowledge the question asks (a kind change, a change of how it asks, replacing the correct choice, or rewriting the stem so its meaning changes), or when the question has an open `guessable` flag in the export (its past answers may have been guessed). Do not set it when you only replace distractors (wrong choices), add explanations, or fix wording. Never write it on `create` or `disable` elements or on questions whose content does not change. Record the reason for each question you reset (for the report). The reset deletes the question's answer records and review schedule irreversibly when applied; the owner can still turn it off per question in the preview
   - Do not write aggregates (`stats`), `openFlags`, or `status` into the import JSON
   - Never delete anything. Deleting keywords or questions is not expressible; use `disable` with a reason instead when a question should stop being asked
 - Keep a file to a few hundred questions at most. For larger work, split it into several import files
@@ -109,6 +110,7 @@ Check every created or updated question:
 - The question asks about one piece of information only
 - Every question links at least one keyword, and every reference resolves (existing `id` in the export, or a `tempKey` defined in `keywords.add`)
 - Each keyword or question is the target of at most one operation, sibling keywords do not share a name, and no move creates a cycle
+- `resetHistory` only on `update` elements, and only on questions whose content actually changes
 
 Fix any failure before writing.
 
@@ -146,6 +148,7 @@ Report, in Japanese:
 - The written file path, and the lint and judge result files
 - Counts of updated, created, and disabled questions, and of keyword additions, renames, and moves
 - In source mode: term count, keyword count, question count, terms not made and the reasons (for example a calculation whose method cannot be asked either), calculation-method questions made, and non-term entries with how each was handled (asked about its content, or skipped)
+- The number of questions with `resetHistory` set, and the reason for each
 - Lint warnings and the response to each (rewritten, or kept with a reason)
 - Judging: judged count, guessable count with the breakdown by cue, rewrite-count distribution, unresolved questions (still guessable after 5 rewrites), and unjudged questions (errors or unreadable responses)
 - Every place where you departed from the principles (fewer choices, more than one piece of information, a comment you did not follow) and why
