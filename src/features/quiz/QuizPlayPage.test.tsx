@@ -360,6 +360,28 @@ describe('QuizPlayPage', () => {
     expect(screen.getByRole('button', { name: '次へ' }).parentElement).toHaveClass('left-4');
   });
 
+  it('PC 向けの幅では配置の切り替えを出さず、右手用で表示する（11.10）', async () => {
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn((q: string) => ({
+        matches: q === '(min-width: 1024px)',
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      })),
+    );
+    try {
+      const user = userEvent.setup();
+      renderPage();
+      await firstStem();
+      expect(screen.queryByRole('group', { name: '操作の配置' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: '左手用' })).not.toBeInTheDocument();
+      await judgeFirst(user);
+      expect(screen.getByRole('button', { name: '次へ' }).parentElement).toHaveClass('right-4');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   describe('成績表示の正誤（12.3、12.5、12.6、12.9、4.4）', () => {
     it('正解の選択肢で「○ 正解」を出し、判定前と「次へ」の後は出さない', async () => {
       const user = userEvent.setup();

@@ -852,3 +852,12 @@ erDiagram
 - 新しい migration `supabase/migrations/20261109000100_quiz_guess_flag_on_correct.sql` で `public.record_answer` を `create or replace` し、`guess` の分岐で `guessable` を付ける処理を `v_is_correct` が真の場合に限る。SRS を変えない点（4.5）と、成績に数える点は変えない。権限（revoke／grant）は同じ内容で付け直す
 - 判定後のチェックボックスは `listOpenFlags` の結果をそのまま初期値にするため、フロントエンドは変えない（7.7 は DB の付与条件で満たす）
 - E2E: `e2e/quiz-db.spec.ts` の「？」エリアのテストを、正解で1件付く・不正解では付かない・SRS を変えない、に分けて確かめる
+
+## 変更: PC 向けの幅では配置の切り替えを出さず右手用に固定する（2026-11-22、要件 11.1、11.10）
+
+- PC 向けの幅は、`AppLayout` が下部の学習ナビゲーションを隠す `lg`（1024px 以上）と同じにする
+- `src/lib/useMediaQuery.ts` に `useMediaQuery(query)`（`window.matchMedia` の `change` を購読し、現在の一致を返す）を置く
+- `QuizPlayPage` は `const wide = useMediaQuery('(min-width: 1024px)')` を持ち、表示に使う配置を `wide ? 'right' : side` とする。`HandednessToggle` は `wide` の間は描画しない。`side` の state は残し、幅が狭くなったときは選んでいた配置に戻る（11.6、11.7 は変えない）
+- 「次へ」の固定位置は表示に使う配置から `nextDockClass` で決める（左手用の `lg:left-6` は実質使われなくなるが、幅の切り替え直後のちらつきを避けるため残す）
+- テスト: `QuizPlayPage.test.tsx` で `matchMedia` を差し替え、PC 幅で切り替えが出ず右手用で表示されること、狭い幅では従来どおりであることを確かめる。E2E は mobile で従来の確認、desktop で切り替えが表示されず「？」が右端、「次へ」が右下にあることを確かめる
+

@@ -286,6 +286,21 @@
   - _Boundary: e2e/quiz.spec.ts_
   - _Requirements: 12.1, 12.2, 12.4, 12.5, 12.6, 12.8_
 
+- [x] 13. 変更: PC 向けの幅では配置の切り替えを出さず右手用に固定する（2026-11-22 の要件 11.1、11.10）
+
+- [x] 13.1 PC 向けの幅で配置の切り替えを隠し、右手用で表示する
+  - `useMediaQuery` を追加し、`QuizPlayPage` で `lg` 以上のとき `HandednessToggle` を描かず、`ChoiceList` と「次へ」に右手用を渡す
+  - 完了: `QuizPlayPage.test.tsx` で、PC 幅では切り替えが表示されず右手用で表示され、狭い幅では従来どおり切り替えられることが通り、typecheck・test・build が通る
+  - _Boundary: src/lib/useMediaQuery.ts, src/features/quiz/QuizPlayPage.tsx_
+  - _Requirements: 11.1, 11.10_
+
+- [x] 13.2 配置の切り替えの E2E を PC 幅にも広げる
+  - `e2e/quiz.spec.ts` で、desktop では切り替えが表示されず、「？」が選択肢の右端、判定後の「次へ」が右下にあることを確かめる
+  - 完了: `npx playwright test e2e/quiz.spec.ts` がローカル Supabase で通る
+  - _Depends: 13.1_
+  - _Boundary: e2e/quiz.spec.ts_
+  - _Requirements: 11.10_
+
 ## Implementation Notes
 
 - 1.1: 3テーブルの FK は on delete restrict のため、解答・SRS・フラグを作る E2E は後片付けでそれらを先に消す必要がある（GUC `quiz.write_via_rpc` を立てる直接 SQL 接続、またはテスト専用の手段）。RPC は `set_config('quiz.write_via_rpc','on', true)`（トランザクション限定）を使い、入力検証なしにこの設定を立てる公開関数を作らない。

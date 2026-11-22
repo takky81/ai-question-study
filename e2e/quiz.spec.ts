@@ -670,6 +670,28 @@ test.describe('レスポンシブ・キーボード・テーマ・導線', () =>
     expect(comment.y + comment.height).toBeLessThan(box.y);
   });
 
+  test('PC 向けの幅では配置の切り替えを出さず、「？」は右端、「次へ」は右下（11.10）', async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== 'desktop', '1280×800 で確認する');
+    await openPlay(page, handSubject.id);
+    const heading = page.getByRole('heading', { name: /^配置問[12]$/ });
+    await expect(heading).toBeVisible();
+    const stem = (await heading.textContent())!;
+    await expect(page.getByRole('group', { name: '操作の配置', exact: true })).toHaveCount(0);
+    const main = (await page.getByRole('button', { name: `${stem}の正解`, exact: true }).boundingBox())!;
+    const guess = (await page.getByRole('button', { name: `推測で解答: ${stem}の正解`, exact: true }).boundingBox())!;
+    expect(main.x + main.width).toBeLessThanOrEqual(guess.x);
+
+    await page.getByRole('button', { name: `${stem}の誤答`, exact: true }).click();
+    await waitSaved(page);
+    await expect(page.getByRole('group', { name: '操作の配置', exact: true })).toHaveCount(0);
+    const viewport = page.viewportSize()!;
+    const box = (await nextButton(page).boundingBox())!;
+    expect(box.x + box.width).toBeLessThanOrEqual(viewport.width);
+    expect(box.y + box.height).toBeLessThanOrEqual(viewport.height);
+    expect(box.x + box.width / 2).toBeGreaterThan(viewport.width / 2);
+    expect(box.y + box.height / 2).toBeGreaterThan(viewport.height / 2);
+  });
+
   test('右手用・左手用の切り替え: 「？」の列と「次へ」が左に寄り、次の問題でも保たれ、再読み込みと再開始で右手用に戻る', async ({
     page,
   }, testInfo) => {
