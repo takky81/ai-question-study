@@ -7,7 +7,7 @@ type Props = {
 };
 
 const BUTTON = 'tap-target focus-ring rounded border border-border px-3 text-text';
-const OPTIONS: readonly Handedness[] = ['right', 'left'];
+const OPTIONS: readonly Handedness[] = ['left', 'right'];
 
 export function HandednessToggle({ value, onChange }: Props) {
   return (
