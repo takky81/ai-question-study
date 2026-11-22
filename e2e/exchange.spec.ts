@@ -602,6 +602,173 @@ test.describe('取込・競合・フラグ解消', () => {
 });
 
 // ============================================================
+// 解答履歴のリセット（16.8〜16.10、16.12、16.13）
+// 実行ごとの接頭辞付きの科目（createFixture）を使い、seed は触らない。
+// ============================================================
+
+// 正解の選択肢で n 回解答し、解答の記録と出題順の状態を作る
+async function answerTimes(f: Fixture, i: number, n: number): Promise<void> {
+  const q = f.q[i]!;
+  const correct = q.choices.find((c) => c.is_correct)!;
+  for (let k = 0; k < n; k++) {
+    const { error } = await f.db.rpc('record_answer', {
+      p_client_answer_id: crypto.randomUUID(),
+      p_question_id: q.id,
+      p_choice_id: correct.id,
+      p_kind: 'normal',
+    });
+    if (error) throw error;
+  }
+}
+
+async function attemptCount(f: Fixture, questionId: string): Promise<number> {
+  const { data, error } = await f.db.from('question_stats').select('attempt_count').eq('question_id', questionId).single();
+  if (error) throw error;
+  return (data as { attempt_count: number }).attempt_count;
+}
+
+async function srsCount(f: Fixture, questionId: string): Promise<number> {
+  const { count, error } = await f.db.from('srs_states').select('question_id', { count: 'exact', head: true }).eq('question_id', questionId);
+  if (error) throw error;
+  return count ?? 0;
+}
+
+test.describe('解答履歴のリセット', () => {
+  desktopOnly();
+  test.afterAll(() => cleanupImportSubjects());
+
+  test('リセットを指定した修正だけ解答と出題順の状態が消え、フラグは残り、統計で未出題になる（16.8〜16.10、16.13）', async ({
+    page,
+  }) => {
+    const f = await createFixture('reset');
+    const [qa, qb] = f.q as [Fixture['q'][number], Fixture['q'][number]];
+    await answerTimes(f, 0, 2);
+    await answerTimes(f, 1, 1);
+    expect(await attemptCount(f, qa.id)).toBe(2);
+    expect(await srsCount(f, qa.id)).toBe(1);
+
+    const file = importFileOf(f, {
+      update: [
+        { ...asUpdate(f, 0), stem: 'リセットする問題Aの特徴として正しいものはどれか。', resetHistory: true },
+        { ...asUpdate(f, 1), stem: 'リセットしない問題Bの特徴として正しいものはどれか。' },
+      ],
+    });
+    const panel = await openImport(page);
+    await panel.getByLabel('取込ファイル').setInputFiles(writeImportFile('reset.json', file));
+
+    // プレビュー: A だけチェック済みで出題回数を表示、要約の行（16.4〜16.6）
+    const resetBoxes = panel.getByRole('checkbox', { name: /解答履歴をリセットする/ });
+    await expect(resetBoxes).toHaveCount(2);
+    await expect(panel.getByRole('checkbox', { name: '解答履歴をリセットする（出題 2 回）' })).toBeChecked();
+    await expect(panel.getByRole('checkbox', { name: '解答履歴をリセットする（出題 1 回）' })).not.toBeChecked();
+    await expect(panel.getByText('解答履歴のリセット: 1 問（出題 計 2 回）')).toBeVisible();
+
+    // 元に戻せないことの確認まで適用できない（16.7）
+    const apply = panel.getByRole('button', { name: '適用する' });
+    await expect(panel.getByRole('checkbox', { name: '警告を確認しました' })).toHaveCount(0);
+    await expect(apply).toBeDisabled();
+    await panel.getByRole('checkbox', { name: 'リセットした解答履歴は元に戻せないことを確認しました' }).check();
+    await expect(apply).toBeEnabled();
+    await apply.click();
+    const result = panel.getByRole('status', { name: '適用の結果' });
+    await expect(result).toContainText('取込を適用しました');
+    await expect(result).toContainText('解答履歴をリセットした問題: 1件');
+
+    // A: 解答と出題順の状態が消え、フラグは解消済みで残る。B: 解答は残る（16.8〜16.10）
+    expect(await attemptCount(f, qa.id)).toBe(0);
+    expect(await srsCount(f, qa.id)).toBe(0);
+    expect(flagStatuses([qa.id])[qa.id]).toEqual(['resolved']);
+    expect(await attemptCount(f, qb.id)).toBe(1);
+    expect(await srsCount(f, qb.id)).toBe(1);
+
+    // 統計: キーワードの集計に A の解答は含まれない（16.13）
+    const { data: ks, error: ke } = await f.db
+      .from('keyword_stats')
+      .select('attempt_count, question_count')
+      .eq('keyword_id', f.kw.c)
+      .single();
+    if (ke) throw ke;
+    expect(ks).toEqual({ attempt_count: 1, question_count: 3 });
+  });
+
+  test('プレビュー後に問題が編集されると適用は再検証を求め、解答履歴は消えない（16.12）', async ({ page }) => {
+    const f = await createFixture('reset-stale');
+    const qa = f.q[0]!;
+    await answerTimes(f, 0, 2);
+    const file = importFileOf(f, {
+      update: [{ ...asUpdate(f, 0), stem: 'リセットする問題Aの特徴として正しいものはどれか。', resetHistory: true }],
+    });
+    const panel = await openImport(page);
+    await panel.getByLabel('取込ファイル').setInputFiles(writeImportFile('reset-stale.json', file));
+    await panel.getByRole('checkbox', { name: 'リセットした解答履歴は元に戻せないことを確認しました' }).check();
+    const apply = panel.getByRole('button', { name: '適用する' });
+    await expect(apply).toBeEnabled();
+
+    const { error } = await f.db.rpc('save_question', {
+      p: {
+        id: qa.id,
+        subjectId: f.subjectId,
+        kind: 'feature',
+        stem: '別タブで直した問題文として正しいものはどれか。',
+        explanation: explanationOf(1),
+        keywordIds: [f.kw.c],
+        choices: toImportChoices(qa.choices),
+      },
+    });
+    if (error) throw error;
+
+    await apply.click();
+    await expect(panel.getByRole('alert')).toContainText('プレビューの作成後にデータが変更されました。再検証してください');
+    await expect(panel.getByRole('status', { name: '適用の結果' })).toHaveCount(0);
+    expect(await attemptCount(f, qa.id)).toBe(2);
+    expect(await srsCount(f, qa.id)).toBe(1);
+  });
+
+  test('修正に含まれない問題のリセットを直接 RPC に送ると reset_not_modified で何も消えない（16.12）', async () => {
+    const f = await createFixture('reset-rpc');
+    const [qa, qb] = f.q as [Fixture['q'][number], Fixture['q'][number]];
+    await answerTimes(f, 0, 1);
+    await answerTimes(f, 1, 1);
+    const { data: qrow, error: qe } = await f.db.from('questions').select('updated_at').eq('id', qa.id).single();
+    if (qe) throw qe;
+    const { error } = await f.db.rpc('apply_exchange_import', {
+      p: {
+        subjectId: f.subjectId,
+        expected: { keywords: [], questions: [{ id: qa.id, updatedAt: (qrow as { updated_at: string }).updated_at }] },
+        keywordAdds: [],
+        keywordRenames: [],
+        keywordMoves: [],
+        questionUpdates: [
+          {
+            input: {
+              id: qa.id,
+              subjectId: f.subjectId,
+              kind: 'feature',
+              stem: 'RPC で直した問題文として正しいものはどれか。',
+              explanation: explanationOf(1),
+              keywordIds: [f.kw.c],
+              choices: toImportChoices(qa.choices),
+            },
+          },
+        ],
+        questionCreates: [],
+        questionDisables: [],
+        modifiedQuestionIds: [qa.id],
+        resetQuestionIds: [qa.id, qb.id],
+      },
+    });
+    expect(error?.message).toBe('reset_not_modified');
+    expect(await attemptCount(f, qa.id)).toBe(1);
+    expect(await attemptCount(f, qb.id)).toBe(1);
+    expect(await srsCount(f, qb.id)).toBe(1);
+    const { data: q, error: e2 } = await f.db.from('questions').select('stem').eq('id', qa.id).single();
+    if (e2) throw e2;
+    expect((q as { stem: string }).stem).toBe(stemOf(1));
+    expect(flagStatuses([qa.id])[qa.id]).toEqual(['open']);
+  });
+});
+
+// ============================================================
 // RLS（10.7）
 // 別の所有者のセッションで、所有者の科目が見えず、所有者の ID を含む取込が失敗して何も変わらないこと。
 // 所有者側のデータは実行ごとの接頭辞付きの科目（createFixture）を使い、seed は触らない。
@@ -882,8 +1049,8 @@ const EX_IDS = {
     '22222222-2222-4222-8222-222222222203',
   ],
   q: ['33333333-3333-4333-8333-333333333301', '33333333-3333-4333-8333-333333333302'],
+  // 例の問題1は正解の選択肢を差し替えるため、ID を持つのは 02・03 だけ（01 は例にない）
   choice: [
-    '44444444-4444-4444-8444-444444444401',
     '44444444-4444-4444-8444-444444444402',
     '44444444-4444-4444-8444-444444444403',
   ],
@@ -941,7 +1108,7 @@ test.describe('例の取込用 JSON', () => {
       [EX_IDS.kw[2]!, k3],
       [EX_IDS.q[0]!, q1],
       [EX_IDS.q[1]!, q2],
-      ...EX_IDS.choice.map((id, i): [string, string] => [id, q1Choices[i]!.id]),
+      ...EX_IDS.choice.map((id, i): [string, string] => [id, q1Choices[i + 1]!.id]),
     ];
     let text = readFileSync(EXAMPLE_PATH, 'utf8');
     for (const [from, to] of replacements) {
@@ -962,11 +1129,15 @@ test.describe('例の取込用 JSON', () => {
     await expect(ack).toBeVisible();
     await expect(apply).toBeDisabled();
     await ack.check();
+    // 例の問題1は resetHistory: true のため、元に戻せないことの確認も要る
+    await expect(apply).toBeDisabled();
+    await panel.getByRole('checkbox', { name: 'リセットした解答履歴は元に戻せないことを確認しました' }).check();
     await expect(apply).toBeEnabled();
     await apply.click();
     const result = panel.getByRole('status', { name: '適用の結果' });
     await expect(result).toContainText('取込を適用しました');
     for (const line of [
+      '解答履歴をリセットした問題: 1件',
       'キーワードの追加: 2件',
       'キーワードの改名: 1件',
       'キーワードの移動: 1件',
@@ -1000,10 +1171,10 @@ test.describe('例の取込用 JSON', () => {
     const created = qs.find((q) => q.id !== q1 && q.id !== q2)!;
     expect(created.stem).toBe(example.questions.create[0]!.stem);
     expect((await fetchChoices(db, created.id)).filter((c) => c.removed_at === null)).toHaveLength(6);
-    // 例で ID を持つ3つの選択肢は同じ ID のまま残り、例にない4つ目は外される
+    // 例で ID を持つ2つの選択肢は同じ ID のまま残り、例にない1つ目（差し替えた正解）と4つ目は外される
     const after1 = await fetchChoices(db, q1);
     const active1 = after1.filter((c) => c.removed_at === null).map((c) => c.id);
-    for (const c of q1Choices.slice(0, 3)) expect(active1).toContain(c.id);
-    expect(after1.find((c) => c.id === q1Choices[3]!.id)?.removed_at).not.toBeNull();
+    for (const c of q1Choices.slice(1, 3)) expect(active1).toContain(c.id);
+    for (const i of [0, 3]) expect(after1.find((c) => c.id === q1Choices[i]!.id)?.removed_at).not.toBeNull();
   });
 });
