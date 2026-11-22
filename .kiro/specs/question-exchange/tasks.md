@@ -291,7 +291,7 @@
 
 - [ ] 10. 拡張: 取込による解答履歴のリセット（2026-11-22 の要件 16、17）
 
-- [ ] 10.1 (P) 解答履歴を削除する内部関数と、それを呼ぶ適用 RPC の migration を作る
+- [x] 10.1 (P) 解答履歴を削除する内部関数と、それを呼ぶ適用 RPC の migration を作る
   - `quiz_private.reset_question_history` は解答の記録と出題順の状態だけを削除し、問題フラグに触れない。`apply_exchange_import` はフラグの解消の後にこれを呼び、修正していない問題が含まれていれば `reset_not_modified` で全体を中止し、返り値にリセットした問題の件数と削除した解答の件数を加える
   - 完了: `supabase db reset` が通り、ローカル DB で `resetQuestionIds` 付きの payload を適用すると指定した問題の `answers`・`srs_states` だけが消え、`question_flags` は残る。`resetQuestionIds` を省略した既存の payload は従来どおりの結果を返す
   - _Boundary: supabase/migrations/20261123000000_exchange_reset_history.sql_
