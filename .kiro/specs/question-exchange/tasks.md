@@ -297,7 +297,7 @@
   - _Boundary: supabase/migrations/20261123000000_exchange_reset_history.sql_
   - _Requirements: 16.8, 16.9, 16.10, 16.12_
 
-- [ ] 10.2 (P) フォーマット・読み込み検証・スナップショット・API にリセットの項目を加える
+- [x] 10.2 (P) フォーマット・読み込み検証・スナップショット・API にリセットの項目を加える
   - `update` の要素だけが任意の `resetHistory`（省略は false）を持ち、`create`・`disable` に書くと未知の項目のエラーになる。スナップショットは対象の問題の現在の出題数を持つ。適用結果はリセットの件数と削除した解答の件数を持ち、`reset_not_modified` は日本語の文言になる
   - 完了: `parse.test.ts`（省略は false、真偽値以外はエラー、`create`・`disable` に書くとエラー）と `api.test.ts`（出題数の読み込み、結果の件数、文言）が通る
   - _Boundary: src/features/exchange/format.ts, parse.ts, importValidate.ts, api.ts_

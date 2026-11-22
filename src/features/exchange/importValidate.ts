@@ -22,6 +22,7 @@ export type SnapshotQuestion = {
   choices: { id: string; body: string; explanation: string; isCorrect: boolean }[]; // 現在の有効な選択肢
   status: 'active' | 'disabled' | 'deleted';
   updatedAt: string;
+  attemptCount: number; // question_stats の解答数。行がなければ 0（16.4）
 };
 
 export type ImportIssueCode =

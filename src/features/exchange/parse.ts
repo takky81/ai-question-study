@@ -152,7 +152,9 @@ const importRoot = obj({
   },
   questions: {
     check: obj({
-      update: listOf(obj({ id: str, ...importBody(importChoiceUpdate) })),
+      update: listOf(
+        obj({ id: str, ...importBody(importChoiceUpdate), resetHistory: { check: bool, optional: () => false } }),
+      ),
       create: listOf(obj({ tempKey: { check: str, optional: 'omit' }, ...importBody(importChoiceCreate) })),
       disable: listOf(obj({ id: str, reason: { check: reason, optional: () => null } })),
     }),

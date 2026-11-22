@@ -18,6 +18,8 @@ export type ApplyResult = {
   questionIds: Record<string, string>;
   counts: ImportDiff['counts'];
   resolvedFlagCount: number;
+  resetQuestionCount: number; // 解答履歴をリセットした問題の数（16.11）
+  deletedAnswerCount: number; // 削除した解答の数（16.11）
 };
 
 /** 適用時に、プレビューの作成後にデータが変更されていた（7.3）。 */
@@ -35,6 +37,7 @@ const P0001_MESSAGES: Record<string, string> = {
   stale_preview: STALE_MESSAGE,
   keyword_cycle: 'キーワードを自分自身または配下へは移動できません',
   one_correct_required: '正解は1つにしてください',
+  reset_not_modified: '内容が変わらない問題の解答履歴はリセットできません。再検証してください',
 };
 
 /** DB・RPC のエラーを画面表示用の日本語に変換する。未知のものは操作の文脈を付ける（6.7）。 */
@@ -274,6 +277,7 @@ type SnapshotChoiceRow = {
   explanation: string;
   is_correct: boolean;
 };
+type StatsRow = { question_id: string; attempt_count: number };
 type LinkRow = { question_id: string; keyword_id: string };
 type OpenFlagRow = { id: string; question_id: string; flag: QuestionFlagId; note: string | null; created_at: string };
 
@@ -294,7 +298,7 @@ function referencedKeywordIds(file: ImportFileV1): Set<string> {
 }
 
 async function loadQuestionChunk(ids: string[]) {
-  const [questions, choices, links, flags] = await Promise.all([
+  const [questions, choices, links, flags, stats] = await Promise.all([
     fetchAllPages<SnapshotQuestionRow>(
       (from, to) =>
         supabase
@@ -342,8 +346,18 @@ async function loadQuestionChunk(ids: string[]) {
           .range(from, to),
       'フラグの取得',
     ),
+    fetchAllPages<StatsRow>(
+      (from, to) =>
+        supabase
+          .from('question_stats')
+          .select('question_id, attempt_count')
+          .in('question_id', ids)
+          .order('question_id')
+          .range(from, to),
+      '解答数の取得',
+    ),
   ]);
-  return { questions, choices, links, flags };
+  return { questions, choices, links, flags, stats };
 }
 
 /**
@@ -407,6 +421,7 @@ export async function loadImportSnapshot(file: ImportFileV1): Promise<ImportSnap
       list.push(l.keyword_id);
       linksByQ.set(l.question_id, list);
     }
+    const attemptsByQ = new Map(chunk.stats.map((s) => [s.question_id, s.attempt_count]));
     for (const q of chunk.questions) {
       questions.set(q.id, {
         id: q.id,
@@ -418,6 +433,7 @@ export async function loadImportSnapshot(file: ImportFileV1): Promise<ImportSnap
         choices: choicesByQ.get(q.id) ?? [],
         status: q.deleted_at !== null ? 'deleted' : q.disabled_at !== null ? 'disabled' : 'active',
         updatedAt: q.updated_at,
+        attemptCount: attemptsByQ.get(q.id) ?? 0,
       });
     }
     for (const f of chunk.flags) {

@@ -81,7 +81,7 @@ export type ImportFileV1 = {
     move: { id: string; parent: KeywordRef | null }[];
   };
   questions: {
-    update: (ImportQuestionBody & { id: string })[];
+    update: (ImportQuestionBody & { id: string; resetHistory?: boolean })[]; // resetHistory: 解答履歴のリセット（16.1）
     create: (Omit<ImportQuestionBody, 'choices'> & { tempKey?: string; choices: Omit<ImportChoice, 'id'>[] })[];
     disable: { id: string; reason: string | null }[];
   };
@@ -107,7 +107,7 @@ const fieldNamesOf =
 export const IMPORT_FIELD_NAMES = fieldNamesOf<ImportFileV1>()([
   'format', 'version', 'subjectId', 'basedOnExportedAt',
   'keywords', 'add', 'rename', 'move', 'tempKey', 'parent', 'name', 'id',
-  'questions', 'update', 'create', 'disable', 'reason',
+  'questions', 'update', 'create', 'disable', 'reason', 'resetHistory',
   'kind', 'stem', 'explanation', 'choices', 'body', 'isCorrect',
 ]);
 

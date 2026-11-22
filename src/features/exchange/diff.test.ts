@@ -25,6 +25,7 @@ const sq = (id: string, over: Partial<SnapshotQuestion> = {}): SnapshotQuestion 
   choices: choices(4),
   status: 'active',
   updatedAt: '2026-11-01T00:00:00.000Z',
+  attemptCount: 0,
   ...over,
 });
 

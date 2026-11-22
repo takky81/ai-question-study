@@ -60,6 +60,7 @@ describe('toExchangeErrorMessage', () => {
     [{ code: '23505', message: 'duplicate key value violates unique constraint "choices_question_one_correct_key"' }, '正解は1つにしてください'],
     [{ code: '23505', message: 'dup' }, '取込の適用に失敗しました: dup'],
     [{ code: 'P0001', message: 'one_correct_required' }, '正解は1つにしてください'],
+    [{ code: 'P0001', message: 'reset_not_modified' }, '内容が変わらない問題の解答履歴はリセットできません。再検証してください'],
   ])('%o を専用の文言にする', (error, expected) => {
     expect(toExchangeErrorMessage('取込の適用', error)).toBe(expected);
   });
@@ -313,6 +314,10 @@ describe('loadImportSnapshot', () => {
           const ids = calls.find(([m]) => m === 'in')![1][1] as string[];
           return { data: ids.map((id) => ({ question_id: id, keyword_id: K2 })) };
         },
+        question_stats: (calls) => {
+          const ids = calls.find(([m]) => m === 'in')![1][1] as string[];
+          return { data: ids.filter((id) => id !== qid(2)).map((id) => ({ question_id: id, attempt_count: 7 })) };
+        },
         question_flags: (calls) => {
           const ids = calls.find(([m]) => m === 'in')![1][1] as string[];
           return {
@@ -357,8 +362,12 @@ describe('loadImportSnapshot', () => {
       ],
       status: 'active',
       updatedAt: '2026-02-01T00:00:00.000001+00:00',
+      attemptCount: 7,
     });
     expect(snap.questions.get(qid(2))!.status).toBe('disabled');
+    // 統計の行がない問題は解答数 0 にする（16.4）
+    expect(snap.questions.get(qid(2))!.attemptCount).toBe(0);
+    expect(log.question_stats![0]).toContainEqual(['select', ['question_id, attempt_count']]);
     expect(snap.questions.get(qid(3))!.status).toBe('deleted');
     expect(snap.openFlags.get(qid(1))).toEqual([{ flag: 'comment', note: 'n', createdAt: '2026-03-01T00:00:00Z' }]);
     expect(snap.openFlags.has(qid(2))).toBe(false);
@@ -379,6 +388,7 @@ describe('loadImportSnapshot', () => {
     expect(log.choices!.length).toBe(3);
     expect(log.question_keywords!.length).toBe(3);
     expect(log.question_flags!.length).toBe(3);
+    expect(log.question_stats!.map((c) => (c.find(([m]) => m === 'in')![1][1] as string[]).length)).toEqual([100, 100, 1]);
     expect(snap.questions.size).toBe(201);
   });
 
@@ -455,6 +465,8 @@ describe('applyImport', () => {
         questionsDisabled: 0,
       },
       resolvedFlagCount: 2,
+      resetQuestionCount: 1,
+      deletedAnswerCount: 3,
     };
     mock.rpc.mockResolvedValue({ data: result, error: null });
     await expect(applyImport(payload)).resolves.toEqual(result);

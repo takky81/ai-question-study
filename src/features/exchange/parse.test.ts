@@ -92,15 +92,41 @@ const issuesOf = (r: ReturnType<typeof parseImportFile> | ReturnType<typeof pars
 const codes = (r: ReturnType<typeof parseImportFile> | ReturnType<typeof parseExportFile>) =>
   issuesOf(r).map((i) => i.code);
 
+const withReset = (f: { questions: { update: object[] } }, resetHistory = false) => ({
+  ...f,
+  questions: { ...f.questions, update: f.questions.update.map((q) => ({ ...q, resetHistory })) },
+});
+
 describe('parseImportFile', () => {
-  it('正しいファイルを型付きの値として返す', () => {
-    expect(imp(validImport)).toEqual({ ok: true, value: validImport });
+  it('正しいファイルを型付きの値として返し、省略された resetHistory を false にする（16.1）', () => {
+    expect(imp(validImport)).toEqual({ ok: true, value: withReset(validImport) });
+  });
+
+  it('修正の resetHistory: true をそのまま返す（16.1）', () => {
+    const file = withReset(validImport, true);
+    expect(imp(file)).toEqual({ ok: true, value: file });
+  });
+
+  it('修正の resetHistory が真偽値でなければ invalid_type（16.2）', () => {
+    const f = clone(validImport);
+    f.questions.update[0].resetHistory = 'yes';
+    expect(issuesOf(imp(f)).map((i) => [i.path, i.code])).toEqual([['questions.update[0].resetHistory', 'invalid_type']]);
+  });
+
+  it('新規作成・無効化の resetHistory は未知の項目（16.2）', () => {
+    const f = clone(validImport);
+    f.questions.create[0].resetHistory = true;
+    f.questions.disable[0].resetHistory = true;
+    expect(issuesOf(imp(f)).map((i) => [i.path, i.code])).toEqual([
+      ['questions.create[0].resetHistory', 'unknown_field'],
+      ['questions.disable[0].resetHistory', 'unknown_field'],
+    ]);
   });
 
   it('問題と選択肢の解説が空文字でも正しいファイルとして返す（15.1）', () => {
     const q = validImport.questions.create[0];
     const file = { ...validImport, questions: { ...validImport.questions, create: [{ ...q, explanation: '' }] } };
-    expect(imp(file)).toEqual({ ok: true, value: file });
+    expect(imp(file)).toEqual({ ok: true, value: withReset(file) });
   });
 
   it('壊れた JSON は invalid_json だけを返す', () => {

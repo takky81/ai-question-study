@@ -27,6 +27,7 @@ const question = (id: string, updatedAt = '2026-11-01T00:00:00.000Z') => ({
   choices: [],
   status: 'active' as const,
   updatedAt,
+  attemptCount: 0,
 });
 
 const snapshot = (updatedAt?: string): ImportSnapshot => ({
@@ -52,6 +53,8 @@ const RESULT: ApplyResult = {
   questionIds: {},
   counts: { keywordsAdded: 0, keywordsRenamed: 0, keywordsMoved: 0, questionsUpdated: 2, questionsCreated: 1, questionsDisabled: 1 },
   resolvedFlagCount: 3,
+  resetQuestionCount: 0,
+  deletedAnswerCount: 0,
 };
 
 async function choose(text: string) {

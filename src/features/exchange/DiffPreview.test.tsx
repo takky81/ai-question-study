@@ -26,6 +26,7 @@ const before: SnapshotQuestion = {
   ],
   status: 'active',
   updatedAt: '2026-01-01T00:00:00Z',
+  attemptCount: 0,
 };
 
 const DIFF: ImportDiff = {
