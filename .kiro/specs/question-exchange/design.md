@@ -952,3 +952,114 @@ export type JudgeResult =
 - **取込の検証**: subject-catalog の検証をそのまま使うため、空の解説はエラーにならず、誤答の解説が空なら警告になる（15.6）。`importValidate.ts` は変えない
 - **skill**（SKILL.md）: Step 5 の内容規則と Step 6 の自己点検を、上の作成の規則に合わせる（15.2〜15.5、9.9）。実在しない語の解説は選択肢を引用した1文（既存）
 - **既存の取込用 JSON の整理**: 基礎理論の取込用 JSON（`exchange-data/` 配下、管理対象外）を新しい規則で整理する。問題全体の解説と、問題文で足りる正解の解説を空にし、誤答の解説は残す。選択肢の文言は変えないため判定はやり直さない
+
+## 拡張: 取込による解答履歴のリセット（2026-11-22、Requirement 16、17）
+
+### 拡張の境界
+
+- **この拡張が持つもの**: 取込用 JSON の `questions.update[].resetHistory`、差分プレビューでのリセットの切り替えと確認、適用 RPC からのリセットの呼び出し、skill の指定基準
+- **持たないもの**: 解答の記録・出題順の状態の構造と、その削除の実処理（出題機能 quiz-session のテーブル。直接の書き込みは `guard_direct_write` が拒否するため、フラグの解消と同じく `quiz_private` の内部関数で行う）。集計・定着率・統計画面の計算（削除後の行から既存のビューがそのまま計算する。16.13）
+- **再検証の契機**: `answers`・`srs_states` に問題を参照する列や表が増えた場合、`question_stats` が `answers` 以外から出題数を数えるようになった場合は、削除の範囲を見直す
+
+### 全体の流れ
+
+```mermaid
+sequenceDiagram
+    participant S as skill
+    participant P as ImportPanel / DiffPreview
+    participant R as apply_exchange_import
+    participant Q as quiz_private.reset_question_history
+    S-->>P: update[].resetHistory（任意、既定 false）
+    P->>P: computeImportDiff（初期のリセット状態、出題数、変更なしへの指定は警告）
+    P->>P: 所有者が問題ごとに切り替え、元に戻せないことを確認
+    P->>R: payload.resetQuestionIds（modifiedQuestionIds の部分集合）
+    R->>R: 既存の 1〜7（stale 検査、反映、フラグの解消）
+    R->>Q: resetQuestionIds
+    Q-->>R: 削除した解答の件数
+```
+
+### 拡張のファイル構成
+
+| ファイル | 変更 |
+| --- | --- |
+| `supabase/migrations/20261123000000_exchange_reset_history.sql` | 新規。`quiz_private.reset_question_history` と `apply_exchange_import` の置き換え |
+| `src/features/exchange/format.ts` | `ImportFileV1.questions.update[]` に `resetHistory?: boolean`、`IMPORT_FIELD_NAMES` に `resetHistory` |
+| `src/features/exchange/parse.ts` | `update` の要素に `resetHistory: { check: bool, optional: () => false }` |
+| `src/features/exchange/importValidate.ts` | `SnapshotQuestion` に `attemptCount: number` |
+| `src/features/exchange/api.ts` | `loadImportSnapshot` が `question_stats.attempt_count` を読む。`ApplyResult` に `resetQuestionCount`・`deletedAnswerCount`。`reset_not_modified` の文言 |
+| `src/features/exchange/diff.ts` | `QuestionChange.resetHistory`・`attemptCount`、警告 `reset_ignored_unchanged`、`summarizeReset` |
+| `src/features/exchange/plan.ts` | `buildApplyPayload` の引数に `resetIds`、`ApplyPayload.resetQuestionIds` |
+| `src/features/exchange/ImportPanel.tsx` / `DiffPreview.tsx` | リセットの状態、切り替え、件数の要約、元に戻せないことの確認、結果の件数 |
+| `.claude/skills/question-authoring/SKILL.md`、`references/exchange-format.md`、`references/example-import.json` | 項目の定義、指定の基準、報告 |
+| 各 `*.test.ts(x)`、`e2e/exchange.spec.ts` | 下記のテスト |
+
+### 拡張のコンポーネント
+
+#### フォーマット（format.ts、parse.ts、exchange-format.md）（16.1、16.2）
+
+- `update` の要素だけに任意の `resetHistory: boolean` を加える。省略は `false`。`create`・`disable` に書くと既存の未知項目のエラーになる（16.2）。真偽値以外は型のエラー
+- 任意項目の追加で既存のファイルはそのまま有効なため、`version` は 1 のまま。`exchange-format.md` に、意味（その問題の解答の記録と出題順の状態を削除し、元に戻せない）、既定値、`update` 専用であること、プレビューで変えられることを書く
+
+#### スナップショット（api.ts、importValidate.ts）（16.4）
+
+- `loadImportSnapshot` は、修正・無効化の対象の問題 ID について `question_stats` から `question_id, attempt_count` を、既存と同じ 100 件ずつの分割で読み、`SnapshotQuestion.attemptCount` にする（行がなければ 0）
+
+#### diff.ts（16.3〜16.6）
+
+```typescript
+export type QuestionChange = {
+  // 既存の項目に加えて
+  resetHistory: boolean;   // ファイルの指定（プレビューの初期状態）
+  attemptCount: number;    // 現在の出題数
+};
+export type ResetSummary = { questionCount: number; attemptTotal: number };
+export function summarizeReset(diff: ImportDiff, resetIds: ReadonlySet<string>): ResetSummary;
+```
+
+- `unchanged` に入る問題に `resetHistory: true` があれば、警告 `reset_ignored_unchanged`（「内容が変わらないため解答履歴はリセットされません」、`path` は `questions.update[i].resetHistory`）を `warnings` に加える（16.3）。この問題は適用の対象にならないため、リセットもされない
+- `summarizeReset` は `diff.updated` のうち `resetIds` に含まれるものの件数と `attemptCount` の合計を返す（16.6）
+
+#### ImportPanel / DiffPreview（16.4〜16.7、16.11、16.14）
+
+- `ImportPanel` は検証のたびに `resetIds: Set<string>` を `diff.updated` のうち `resetHistory` が真のものの ID で作り直す。再検証も同じ処理のため、切り替えはファイルの指定に戻る（16.14）
+- `DiffPreview` の修正の各問題に、チェックボックス「解答履歴をリセットする（出題 N 回）」（44px の操作領域、ラベル付き）を置き、`resetIds` を切り替える（16.4、16.5）。件数の要約に「解答履歴のリセット: N 問（出題 計 M 回）」を加える（16.6）
+- `resetIds` が1件以上のとき、警告の確認とは別にチェックボックス「リセットした解答履歴は元に戻せないことを確認しました」を表示し、選ぶまで適用ボタンを無効にする。切り替えで件数が変わったら確認を外す（16.7）
+- 成功の表示に「解答履歴をリセットした問題: N 件」を加える（16.11）
+
+#### plan.ts（16.8、16.9）
+
+- `buildApplyPayload(file, snapshot, diff, resetIds)`。`resetQuestionIds` は `diff.updated` の ID のうち `resetIds` に含まれるものだけ（`modifiedQuestionIds` の部分集合）。リセットの対象の問題は既存どおり `expected` に入っているため、プレビュー後の変更は `stale_preview` で止まる
+
+#### exchange_reset_history migration（16.8〜16.10、16.12）
+
+- `quiz_private.reset_question_history(p_question_ids uuid[]) returns integer`（`plpgsql volatile security invoker`、`search_path = ''`、`authenticated` に `execute`）: `set_config('quiz.write_via_rpc', 'on', true)` の後、`answers` と `srs_states` から `question_id = any(p_question_ids)` の行を削除し、削除した `answers` の件数を返す。RLS により所有者本人の行だけが対象になる。`question_flags` には触れない（16.10）
+- `apply_exchange_import` を `create or replace` で置き換え、既存の 1〜7 の後に次を加える
+  - `p.resetQuestionIds`（省略時は空）に `p.modifiedQuestionIds` に含まれない ID があれば `reset_not_modified` を投げる（クライアントの漏れの防止）
+  - `v_deleted := quiz_private.reset_question_history(...)` を、フラグの解消の後に呼ぶ
+  - 返り値に `resetQuestionCount`（`resetQuestionIds` の件数）と `deletedAnswerCount` を加える
+- すべて同じトランザクションのため、どの段階の失敗や `stale_preview` でも削除は取り消される（16.12）
+
+#### question-authoring skill（17.1〜17.5）
+
+- Step 5 に指定の基準を加える: 種別・問い方の変更、正解の選択肢の差し替え、問題文の意味が変わる書き換えをした問題と、未解消の `guessable` フラグがある問題に `"resetHistory": true` を書く。誤答の差し替え・解説の追記・文言の修正だけなら書かない。`create`・`disable` と内容を変えない問題には書かない
+- Step 6 の自己点検に「`resetHistory` は `update` だけ」を、Step 10 の報告に指定した件数と問題ごとの理由を加える
+- lint・判定のスクリプトは `resetHistory` を読まない（`importModel.ts` は必要な項目だけを取り出すため変更不要）
+
+### 拡張の要件対応
+
+| 要件 | 対応 |
+| --- | --- |
+| 16.1、16.2 | format.ts、parse.ts、exchange-format.md |
+| 16.3 | diff.ts の `reset_ignored_unchanged` |
+| 16.4、16.5、16.14 | api.ts の `attemptCount`、ImportPanel の `resetIds`、DiffPreview のチェックボックス |
+| 16.6、16.7、16.11 | `summarizeReset`、DiffPreview の要約・確認、結果の表示 |
+| 16.8、16.9、16.12 | plan.ts の `resetQuestionIds`、`apply_exchange_import` と `reset_question_history` |
+| 16.10 | `reset_question_history` は `question_flags` に触れない |
+| 16.13 | 既存の `question_stats`・`keyword_stats`・出題順が削除後の行から計算する（変更なし、E2E で確認） |
+| 17.1〜17.5 | SKILL.md |
+
+### 拡張のテスト
+
+- **単体**: parse（`resetHistory` の省略は false、真偽値以外はエラー、`create`・`disable` に書くとエラー）、diff（初期状態、`attemptCount`、変更なしへの指定の警告、`summarizeReset`）、plan（`resetQuestionIds` が `resetIds` と修正の積になる）、formatDoc（`resetHistory` が文書に現れ、例の JSON が通る）、skillDoc（SKILL.md に指定の基準と報告がある）
+- **コンポーネント**: DiffPreview（チェックボックスの初期状態と切り替え、要約の件数と出題数、確認するまで適用できない、切り替えで確認が外れる）、ImportPanel（再検証で初期状態に戻る、成功時の件数）
+- **E2E（exchange.spec.ts、ローカル Supabase）**: 解答のある2問を修正し、1問だけリセットして適用すると、その問題の出題数が 0 で `srs_states` がなく、フラグの履歴は残り、もう1問の出題数は変わらない（16.8〜16.10、16.13）。`stale_preview` で中止したときは削除されない（16.12）。`reset_not_modified` は RPC を直接呼んで確かめる

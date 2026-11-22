@@ -289,6 +289,48 @@
   - _Depends: 9.1_
   - _Requirements: 15.2, 15.4, 15.5_
 
+- [ ] 10. 拡張: 取込による解答履歴のリセット（2026-11-22 の要件 16、17）
+
+- [ ] 10.1 (P) 解答履歴を削除する内部関数と、それを呼ぶ適用 RPC の migration を作る
+  - `quiz_private.reset_question_history` は解答の記録と出題順の状態だけを削除し、問題フラグに触れない。`apply_exchange_import` はフラグの解消の後にこれを呼び、修正していない問題が含まれていれば `reset_not_modified` で全体を中止し、返り値にリセットした問題の件数と削除した解答の件数を加える
+  - 完了: `supabase db reset` が通り、ローカル DB で `resetQuestionIds` 付きの payload を適用すると指定した問題の `answers`・`srs_states` だけが消え、`question_flags` は残る。`resetQuestionIds` を省略した既存の payload は従来どおりの結果を返す
+  - _Boundary: supabase/migrations/20261123000000_exchange_reset_history.sql_
+  - _Requirements: 16.8, 16.9, 16.10, 16.12_
+
+- [ ] 10.2 (P) フォーマット・読み込み検証・スナップショット・API にリセットの項目を加える
+  - `update` の要素だけが任意の `resetHistory`（省略は false）を持ち、`create`・`disable` に書くと未知の項目のエラーになる。スナップショットは対象の問題の現在の出題数を持つ。適用結果はリセットの件数と削除した解答の件数を持ち、`reset_not_modified` は日本語の文言になる
+  - 完了: `parse.test.ts`（省略は false、真偽値以外はエラー、`create`・`disable` に書くとエラー）と `api.test.ts`（出題数の読み込み、結果の件数、文言）が通る
+  - _Boundary: src/features/exchange/format.ts, parse.ts, importValidate.ts, api.ts_
+  - _Requirements: 16.1, 16.2, 16.4, 16.11_
+
+- [ ] 10.3 差分とペイロードにリセットの状態を加える
+  - 修正される問題はファイルの指定と現在の出題数を持ち、変更なしの問題への指定は「リセットされない」警告になる。選んだ問題の件数と出題数の合計を求められる。ペイロードのリセット対象は、選んだ問題のうち修正される問題だけになる
+  - 完了: `diff.test.ts`（初期状態、出題数、変更なしへの指定の警告、件数と合計）と `plan.test.ts`（リセット対象が選択と修正の積になる）が通る
+  - _Depends: 10.2_
+  - _Boundary: src/features/exchange/diff.ts, plan.ts_
+  - _Requirements: 16.3, 16.6, 16.8, 16.9_
+
+- [ ] 10.4 プレビューでリセットを切り替え、確認してから適用できるようにする
+  - 修正される各問題にラベル付きのチェックボックス「解答履歴をリセットする（出題 N 回）」を置き、要約にリセットの件数と出題数の合計を出す。1件以上なら「元に戻せないことを確認しました」を選ぶまで適用できず、切り替えで件数が変わると確認が外れる。再検証でファイルの指定に戻り、成功時にリセットした件数を出す
+  - 完了: `DiffPreview.test.tsx` と `ImportPanel.test.tsx` の該当テスト（初期状態と切り替え、要約、確認するまで適用ボタンが無効、切り替えで確認が外れる、再検証で戻る、成功時の件数）が通る
+  - _Depends: 10.3_
+  - _Boundary: src/features/exchange/DiffPreview.tsx, ImportPanel.tsx_
+  - _Requirements: 16.4, 16.5, 16.6, 16.7, 16.11, 16.14_
+
+- [ ] 10.5 問題生成 skill とフォーマット文書をリセットの指定に合わせる
+  - `exchange-format.md` に `resetHistory` の意味・既定値・`update` 専用・元に戻せないこと・プレビューで変えられることを書き、例の JSON に1件加える。SKILL.md に指定の基準（問い方・正解・種別・問題文の意味が変わった問題と、未解消の `guessable` がある問題）、自己点検、報告（件数と問題ごとの理由）を加える
+  - 完了: `formatDoc.test.ts`（`resetHistory` が文書に現れ、例が `parseImportFile` で `ok: true`）と `skillDoc.test.ts`（基準と報告の記述）が通る
+  - _Depends: 10.2_
+  - _Boundary: .claude/skills/question-authoring/, src/features/exchange/formatDoc.test.ts, skillDoc.test.ts_
+  - _Requirements: 17.1, 17.2, 17.3, 17.4, 17.5_
+
+- [ ] 10.6 リセットの E2E を作る
+  - 実行ごとに作る科目で、解答とフラグのある2問を修正し、1問だけリセットして適用する。プレビュー後の変更で中止した場合と、修正していない問題を RPC に直接渡した場合も確かめる
+  - 完了: `e2e/exchange.spec.ts` で、リセットした問題は出題数 0・出題順の状態なし・フラグの履歴ありとなり、もう1問の出題数は変わらず、統計の集計でもリセットした問題が未出題になる。`stale_preview` では削除されず、`reset_not_modified` で全体が中止される
+  - _Depends: 10.1, 10.4_
+  - _Boundary: e2e/exchange.spec.ts_
+  - _Requirements: 16.8, 16.9, 16.10, 16.12, 16.13_
+
 ## Implementation Notes
 
 - 1.1: export の p_filter のキーは flag / flagTypes / correctRateMin / correctRateMax / attemptMin / attemptMax / attempted / includeDisabled（2.1 の toExportFilter はこの名前で出す）。無効の問題は question_stats に行がないため集計値は 0・null（design どおり。4.2 の SKILL.md に一言添える）。
