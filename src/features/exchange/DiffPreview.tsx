@@ -1,4 +1,4 @@
-// 差分プレビュー: 件数、キーワードと問題の差分、解消予定のフラグ、変更なし（5.1〜5.7、10.2、10.5）
+// 差分プレビュー: 件数、キーワードと問題の差分、解消予定のフラグ、変更なし、解答履歴のリセット（5.1〜5.7、10.2、10.5、16.4〜16.6）
 import type { ReactElement, ReactNode } from 'react';
 import { TriangleAlert } from 'lucide-react';
 
@@ -6,13 +6,21 @@ import { QUESTION_FLAGS } from '@/features/quiz/flags';
 import type { QuestionKind } from '@/features/catalog/types';
 import { keywordPath, type KeywordNode } from '@/lib/keywordTree';
 
-import type { ChoiceChange, ImportDiff, KeywordChange, QuestionChange } from './diff';
+import { summarizeReset, type ChoiceChange, type ImportDiff, type KeywordChange, type QuestionChange } from './diff';
 
 type Props = {
   diff: ImportDiff;
   /** 現在の科目のキーワード（変更前の階層パスの表示に使う） */
   keywords: readonly KeywordNode[];
+  /** 解答履歴をリセットする修正の問題の ID（16.4、16.5） */
+  resetIds?: ReadonlySet<string>;
+  /** 修正の問題のリセットを切り替える */
+  onToggleReset?: (id: string, reset: boolean) => void;
+  /** 適用中など、切り替えを受け付けないとき */
+  disabled?: boolean;
 };
+
+const NO_RESET: ReadonlySet<string> = new Set();
 
 type ChoiceLike = { body: string; explanation: string; isCorrect: boolean };
 
@@ -166,9 +174,15 @@ function UpdatedQuestion({
   beforePaths,
   afterPaths,
   order,
+  reset,
+  onToggleReset,
+  disabled,
 }: {
   change: QuestionChange;
   order: number;
+  reset: boolean;
+  onToggleReset?: (id: string, reset: boolean) => void;
+  disabled: boolean;
   beforePaths: string[][];
   afterPaths: string[][];
 }): ReactElement {
@@ -221,12 +235,23 @@ function UpdatedQuestion({
           </ul>
         </div>
       ) : null}
+      <label className="tap-target flex min-w-0 items-center gap-2">
+        <input
+          type="checkbox"
+          checked={reset}
+          disabled={disabled || !onToggleReset}
+          onChange={(e) => onToggleReset?.(change.id, e.target.checked)}
+          className="focus-ring"
+        />
+        解答履歴をリセットする（出題 {change.attemptCount} 回）
+      </label>
     </article>
   );
 }
 
-export function DiffPreview({ diff, keywords }: Props): ReactElement {
+export function DiffPreview({ diff, keywords, resetIds = NO_RESET, onToggleReset, disabled = false }: Props): ReactElement {
   const { counts } = diff;
+  const reset = summarizeReset(diff, resetIds);
   const currentPath = (id: string) => keywordPath(keywords, id).map((n) => n.name);
 
   const summary: [string, number][] = [
@@ -249,6 +274,11 @@ export function DiffPreview({ diff, keywords }: Props): ReactElement {
             </div>
           ))}
         </dl>
+        {diff.updated.length > 0 ? (
+          <p className="mt-2 text-sm font-semibold">
+            解答履歴のリセット: {reset.questionCount} 問（出題 計 {reset.attemptTotal} 回）
+          </p>
+        ) : null}
       </section>
 
       <Section label="キーワードの変更" count={diff.keywords.length}>
@@ -267,6 +297,9 @@ export function DiffPreview({ diff, keywords }: Props): ReactElement {
             change={q}
             beforePaths={q.fields.includes('keywords') ? q.before.keywordIds.map(currentPath) : []}
             afterPaths={q.fields.includes('keywords') ? q.afterKeywordPaths : []}
+            reset={resetIds.has(q.id)}
+            onToggleReset={onToggleReset}
+            disabled={disabled}
           />
         ))}
       </Section>

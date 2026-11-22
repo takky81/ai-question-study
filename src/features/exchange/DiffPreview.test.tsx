@@ -1,6 +1,7 @@
 // 差分プレビュー（5.1〜5.7、10.2、10.5）
 import { render, screen, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
 
 import type { ImportDiff } from './diff';
 import { DiffPreview } from './DiffPreview';
@@ -185,5 +186,32 @@ describe('DiffPreview', () => {
     const upd = screen.getByRole('region', { name: '問題の修正' });
     expect(within(upd).getByText('ネットワーク / TCP')).toBeInTheDocument();
     expect(within(upd).getByText('通信 / TCP')).toBeInTheDocument();
+  });
+
+  it('修正の問題ごとにリセットの切り替えと、リセットの件数の要約を出す（16.4〜16.6）', async () => {
+    const q = DIFF.updated[0]!;
+    const diff: ImportDiff = {
+      ...DIFF,
+      updated: [
+        { ...q, attemptCount: 5 },
+        { ...q, id: 'q2', attemptCount: 3, updatedSinceExport: false },
+      ],
+    };
+    const onToggle = vi.fn();
+    const user = userEvent.setup();
+    render(<DiffPreview diff={diff} keywords={KEYWORDS} resetIds={new Set(['q1', 'q2'])} onToggleReset={onToggle} />);
+    const first = screen.getByRole('checkbox', { name: '解答履歴をリセットする（出題 5 回）' });
+    expect(first).toBeChecked();
+    expect(first.closest('label')).toHaveClass('tap-target');
+    expect(screen.getByRole('checkbox', { name: '解答履歴をリセットする（出題 3 回）' })).toBeChecked();
+    expect(screen.getByText('解答履歴のリセット: 2 問（出題 計 8 回）')).toBeInTheDocument();
+    await user.click(first);
+    expect(onToggle).toHaveBeenCalledWith('q1', false);
+  });
+
+  it('リセットしない問題は切り替えを外し、要約は 0 問にする', () => {
+    render(<DiffPreview diff={DIFF} keywords={KEYWORDS} resetIds={new Set()} onToggleReset={() => {}} />);
+    expect(screen.getByRole('checkbox', { name: '解答履歴をリセットする（出題 0 回）' })).not.toBeChecked();
+    expect(screen.getByText('解答履歴のリセット: 0 問（出題 計 0 回）')).toBeInTheDocument();
   });
 });

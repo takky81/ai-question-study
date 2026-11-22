@@ -1,5 +1,5 @@
 // 取込パネル: ファイル選択 → フォーマット検証 → スナップショット取得 → 参照・作問ルールの検証 → 差分 → 警告確認 → 適用 → 結果
-// （4.1、4.11、5.9、5.10、6.6、6.7、6.8、7.3、7.4）
+// （4.1、4.11、5.9、5.10、6.6、6.7、6.8、7.3、7.4、16.4〜16.7、16.11、16.14）
 import { useCallback, useEffect, useId, useRef, useState, type ReactElement } from 'react';
 
 import { applyImport, loadImportSnapshot, StalePreviewError, type ApplyResult } from './api';
@@ -40,6 +40,9 @@ export function ImportPanel({ onHoldingChange }: ImportPanelSlotProps): ReactEle
   const [file, setFile] = useState<ImportFileV1 | null>(null);
   const [phase, setPhase] = useState<Phase>({ state: 'idle' });
   const [acknowledged, setAcknowledged] = useState(false);
+  // 解答履歴をリセットする修正の問題の ID と、元に戻せないことの確認（16.4〜16.7）
+  const [resetIds, setResetIds] = useState<ReadonlySet<string>>(new Set());
+  const [resetAcknowledged, setResetAcknowledged] = useState(false);
   const [applying, setApplying] = useState(false);
   const [applyError, setApplyError] = useState<ApplyError | null>(null);
   const [result, setResult] = useState<ApplyResult | null>(null);
@@ -60,6 +63,7 @@ export function ImportPanel({ onHoldingChange }: ImportPanelSlotProps): ReactEle
     const gen = ++generation.current;
     setPhase({ state: 'checking' });
     setAcknowledged(false);
+    setResetAcknowledged(false);
     setApplyError(null);
     try {
       const snapshot = await loadImportSnapshot(target);
@@ -67,6 +71,8 @@ export function ImportPanel({ onHoldingChange }: ImportPanelSlotProps): ReactEle
       const issues = validateImport(target, snapshot);
       const hasError = issues.some((i) => i.severity === 'error');
       const diff = hasError ? null : computeImportDiff(target, snapshot);
+      // 検証のたびにファイルの指定へ戻す（16.14）
+      setResetIds(new Set(diff ? diff.updated.filter((c) => c.resetHistory).map((c) => c.id) : []));
       setPhase({ state: 'validated', snapshot, issues: diff ? [...issues, ...diff.warnings] : issues, diff });
     } catch (e) {
       if (gen !== generation.current) return;
@@ -107,6 +113,8 @@ export function ImportPanel({ onHoldingChange }: ImportPanelSlotProps): ReactEle
     setFileName(null);
     setPhase({ state: 'idle' });
     setAcknowledged(false);
+    setResetAcknowledged(false);
+    setResetIds(new Set());
     setApplyError(null);
     resetInput();
   };
@@ -117,7 +125,20 @@ export function ImportPanel({ onHoldingChange }: ImportPanelSlotProps): ReactEle
   const hasWarnings = validated?.issues.some((i) => i.severity === 'warning') ?? false;
   const noChanges = diff !== null && totalChanges(diff) === 0;
   const applicable = !!file && !!diff && !hasErrors && !noChanges;
-  const canApply = applicable && (!hasWarnings || acknowledged) && !applying;
+  const resetting = resetIds.size > 0;
+  const canApply = applicable && (!hasWarnings || acknowledged) && (!resetting || resetAcknowledged) && !applying;
+
+  const toggleReset = (questionId: string, reset: boolean) => {
+    setResetIds((prev) => {
+      if (prev.has(questionId) === reset) return prev;
+      const next = new Set(prev);
+      if (reset) next.add(questionId);
+      else next.delete(questionId);
+      return next;
+    });
+    // 件数が変わったら確認をやり直させる（16.7）
+    setResetAcknowledged(false);
+  };
 
   const apply = async () => {
     if (applyingRef.current || !canApply || !file || !validated || !diff) return;
@@ -125,13 +146,15 @@ export function ImportPanel({ onHoldingChange }: ImportPanelSlotProps): ReactEle
     setApplying(true);
     setApplyError(null);
     try {
-      const res = await applyImport(buildApplyPayload(file, validated.snapshot, diff, new Set()));
+      const res = await applyImport(buildApplyPayload(file, validated.snapshot, diff, resetIds));
       generation.current++;
       setResult(res);
       setFile(null);
       setFileName(null);
       setPhase({ state: 'idle' });
       setAcknowledged(false);
+      setResetAcknowledged(false);
+      setResetIds(new Set());
       resetInput();
     } catch (e) {
       setApplyError({ message: errorMessage(e), stale: e instanceof StalePreviewError });
@@ -181,6 +204,8 @@ export function ImportPanel({ onHoldingChange }: ImportPanelSlotProps): ReactEle
               </li>
             ))}
             <li>解消したフラグ: {result.resolvedFlagCount}件</li>
+            <li>解答履歴をリセットした問題: {result.resetQuestionCount}件</li>
+            <li>削除した解答: {result.deletedAnswerCount}件</li>
           </ul>
         </section>
       )}
@@ -215,7 +240,15 @@ export function ImportPanel({ onHoldingChange }: ImportPanelSlotProps): ReactEle
         <div className="flex min-w-0 flex-col gap-4">
           <IssueList issues={validated.issues} />
           {hasErrors && <p className="font-bold">エラーがあるため適用できません。ファイルを直して選び直してください。</p>}
-          {diff && <DiffPreview diff={diff} keywords={validated.snapshot.keywords} />}
+          {diff && (
+            <DiffPreview
+              diff={diff}
+              keywords={validated.snapshot.keywords}
+              resetIds={resetIds}
+              onToggleReset={toggleReset}
+              disabled={applying}
+            />
+          )}
           {noChanges && <p className="font-bold">適用する変更はありません</p>}
 
           {applyError && (
@@ -244,6 +277,18 @@ export function ImportPanel({ onHoldingChange }: ImportPanelSlotProps): ReactEle
                     className="focus-ring"
                   />
                   警告を確認しました
+                </label>
+              )}
+              {resetting && (
+                <label className="tap-target flex min-w-0 items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={resetAcknowledged}
+                    disabled={applying}
+                    onChange={(e) => setResetAcknowledged(e.target.checked)}
+                    className="focus-ring"
+                  />
+                  リセットした解答履歴は元に戻せないことを確認しました
                 </label>
               )}
               <button

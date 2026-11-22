@@ -151,4 +151,84 @@ describe('ImportPanel', () => {
     await user.click(screen.getByRole('button', { name: '再試行' }));
     expect(await screen.findByRole('button', { name: '適用する' })).toBeInTheDocument();
   });
+
+  describe('解答履歴のリセット（16.4〜16.7、16.11、16.14）', () => {
+    const CHOICES = [
+      { id: 'c1', body: '正解', explanation: 'e1', isCorrect: true },
+      { id: 'c2', body: '誤り1', explanation: 'e2', isCorrect: false },
+      { id: 'c3', body: '誤り2', explanation: 'e3', isCorrect: false },
+      { id: 'c4', body: '誤り3', explanation: 'e4', isCorrect: false },
+    ];
+    const resetSnapshot = (): ImportSnapshot => ({
+      ...snapshot(),
+      keywords: [{ id: 'k1', subjectId: 's1', parentId: null, name: 'キーワード', sortOrder: 0, updatedAt: '2026-11-01T00:00:00.000Z' }],
+      questions: new Map([['q1', { ...question('q1'), keywordIds: ['k1'], choices: CHOICES, attemptCount: 4 }]]),
+    });
+    const updateJson = (resetHistory: boolean) =>
+      JSON.stringify({
+        format: 'ai-question-study/import',
+        version: 1,
+        subjectId: 's1',
+        basedOnExportedAt: null,
+        keywords: { add: [], rename: [], move: [] },
+        questions: {
+          update: [
+            { id: 'q1', kind: 'feature', stem: '新しい問題文', explanation: '解説', keywords: [{ id: 'k1' }], choices: CHOICES, resetHistory },
+          ],
+          create: [],
+          disable: [],
+        },
+      });
+    const resetBox = () => screen.getByRole('checkbox', { name: '解答履歴をリセットする（出題 4 回）' });
+    const ackBox = () => screen.queryByRole('checkbox', { name: 'リセットした解答履歴は元に戻せないことを確認しました' });
+
+    it('ファイルの指定で切り替えを初期化し、元に戻せない確認まで適用を無効にして、リセットの ID を渡す', async () => {
+      loadMock.mockResolvedValue(resetSnapshot());
+      applyMock.mockResolvedValue({ ...RESULT, resetQuestionCount: 1, deletedAnswerCount: 4 });
+      const { user } = await choose(updateJson(true));
+      const apply = await screen.findByRole('button', { name: '適用する' });
+      expect(resetBox()).toBeChecked();
+      expect(screen.getByText('解答履歴のリセット: 1 問（出題 計 4 回）')).toBeInTheDocument();
+      expect(apply).toBeDisabled();
+      await user.click(ackBox()!);
+      expect(apply).toBeEnabled();
+      await user.click(apply);
+      expect(applyMock.mock.calls[0]?.[0]).toMatchObject({ resetQuestionIds: ['q1'] });
+      expect(await screen.findByText(/解答履歴をリセットした問題: 1件/)).toBeInTheDocument();
+      expect(screen.getByText(/削除した解答: 4件/)).toBeInTheDocument();
+    });
+
+    it('切り替えで件数が変わると確認を外し、リセットが0件なら確認なしで適用できる', async () => {
+      loadMock.mockResolvedValue(resetSnapshot());
+      applyMock.mockResolvedValue(RESULT);
+      const { user } = await choose(updateJson(true));
+      const apply = await screen.findByRole('button', { name: '適用する' });
+      await user.click(ackBox()!);
+      await user.click(resetBox());
+      expect(ackBox()).not.toBeInTheDocument();
+      expect(apply).toBeEnabled();
+      await user.click(resetBox());
+      expect(ackBox()).not.toBeChecked();
+      expect(apply).toBeDisabled();
+      await user.click(resetBox());
+      await user.click(apply);
+      expect(applyMock.mock.calls[0]?.[0]).toMatchObject({ resetQuestionIds: [] });
+    });
+
+    it('再検証で切り替えをファイルの指定に戻す', async () => {
+      loadMock.mockResolvedValue(resetSnapshot());
+      applyMock.mockRejectedValue(new StalePreviewError());
+      const { user } = await choose(updateJson(false));
+      await screen.findByRole('button', { name: '適用する' });
+      expect(resetBox()).not.toBeChecked();
+      await user.click(resetBox());
+      expect(resetBox()).toBeChecked();
+      await user.click(ackBox()!);
+      await user.click(screen.getByRole('button', { name: '適用する' }));
+      await user.click(await screen.findByRole('button', { name: '再検証' }));
+      await waitFor(() => expect(loadMock).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(resetBox()).not.toBeChecked());
+    });
+  });
 });
+
