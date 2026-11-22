@@ -37,7 +37,8 @@ export type ImportIssueCode =
   | 'temp_key_undefined'
   | 'duplicate_target'
   | 'edit_disabled'
-  | 'updated_since_export';
+  | 'updated_since_export'
+  | 'reset_ignored_unchanged';
 
 export type ImportIssue = {
   severity: 'error' | 'warning';

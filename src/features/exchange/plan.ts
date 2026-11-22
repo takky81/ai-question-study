@@ -1,4 +1,4 @@
-// 適用ペイロードの生成（7.1、8.3）。純粋関数。apply_exchange_import の入力（camelCase）に一致させる。
+// 適用ペイロードの生成（7.1、8.3、16.8、16.9）。純粋関数。apply_exchange_import の入力（camelCase）に一致させる。
 import type { QuestionInput } from '@/features/catalog/types';
 import type { ImportDiff } from './diff';
 import type { ImportChoice, ImportFileV1, ImportQuestionBody, KeywordRef } from './format';
@@ -14,6 +14,7 @@ export type ApplyPayload = {
   questionCreates: { tempKey: string; input: QuestionInput }[]; // tempKey なしの問題は 'q<index>' を割り当てる
   questionDisables: { id: string; reason: string | null }[];
   modifiedQuestionIds: string[];
+  resetQuestionIds: string[]; // modifiedQuestionIds の部分集合（16.8、16.9）
 };
 
 const parentFields = (ref: KeywordRef | null) =>
@@ -42,7 +43,12 @@ function toInput(subjectId: string, id: string | null, body: ImportQuestionBody 
   };
 }
 
-export function buildApplyPayload(file: ImportFileV1, snapshot: ImportSnapshot, diff: ImportDiff): ApplyPayload {
+export function buildApplyPayload(
+  file: ImportFileV1,
+  snapshot: ImportSnapshot,
+  diff: ImportDiff,
+  resetIds: ReadonlySet<string>,
+): ApplyPayload {
   const subjectId = file.subjectId;
   const keywordAt = new Map(snapshot.keywords.map((k) => [k.id, k.updatedAt]));
 
@@ -114,5 +120,6 @@ export function buildApplyPayload(file: ImportFileV1, snapshot: ImportSnapshot, 
     questionCreates,
     questionDisables,
     modifiedQuestionIds: diff.updated.map((u) => u.id),
+    resetQuestionIds: diff.updated.filter((u) => resetIds.has(u.id)).map((u) => u.id),
   };
 }

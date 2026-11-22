@@ -21,7 +21,13 @@ export type QuestionChange = {
   afterKeywordPaths: string[][];
   flagsToResolve: ExportFlag[];
   updatedSinceExport: boolean;
+  /** ファイルの解答履歴のリセットの指定（プレビューの初期状態。16.4） */
+  resetHistory: boolean;
+  /** 現在の出題数（16.4、16.6） */
+  attemptCount: number;
 };
+
+export type ResetSummary = { questionCount: number; attemptTotal: number };
 
 export type KeywordChange =
   | { type: 'added'; tempKey: string; afterPath: string[] }
@@ -42,7 +48,7 @@ export type ImportDiff = {
     questionsCreated: number;
     questionsDisabled: number;
   };
-  warnings: ImportIssue[]; // updated_since_export
+  warnings: ImportIssue[]; // updated_since_export、reset_ignored_unchanged
 };
 
 const same = (a: string, b: string) => a.trim() === b.trim();
@@ -112,6 +118,14 @@ const isAfter = (updatedAt: string, exportedAt: string | null) =>
 
 const STALE_MESSAGE = (label: string) => `${label}は出力後に更新されています。`;
 
+const RESET_IGNORED_MESSAGE = '内容が変わらないため解答履歴はリセットされません';
+
+/** リセットの要約（16.6）: 修正の問題のうち resetIds に含まれるものの件数と出題数の合計。 */
+export function summarizeReset(diff: ImportDiff, resetIds: ReadonlySet<string>): ResetSummary {
+  const targets = diff.updated.filter((u) => resetIds.has(u.id));
+  return { questionCount: targets.length, attemptTotal: targets.reduce((sum, u) => sum + u.attemptCount, 0) };
+}
+
 export function computeImportDiff(file: ImportFileV1, snapshot: ImportSnapshot): ImportDiff {
   const { add, rename, move } = file.keywords;
   const { update, create, disable } = file.questions;
@@ -166,9 +180,17 @@ export function computeImportDiff(file: ImportFileV1, snapshot: ImportSnapshot):
     if (!before) return;
     if (!isQuestionModified(before, u)) {
       unchanged.push(u.id);
+      if (u.resetHistory === true) {
+        warnings.push({
+          severity: 'warning',
+          path: `questions.update[${i}].resetHistory`,
+          code: 'reset_ignored_unchanged',
+          message: RESET_IGNORED_MESSAGE,
+        });
+      }
       return;
     }
-    const { id: _id, ...after } = u;
+    const { id: _id, resetHistory, ...after } = u;
     const updatedSinceExport = isAfter(before.updatedAt, exportedAt);
     if (updatedSinceExport) warn(`questions.update[${i}]`, `問題 ${u.id}`);
     updated.push({
@@ -180,6 +202,8 @@ export function computeImportDiff(file: ImportFileV1, snapshot: ImportSnapshot):
       afterKeywordPaths: u.keywords.map((ref) => names(afterNodes, refId(ref))),
       flagsToResolve: snapshot.openFlags.get(u.id) ?? [],
       updatedSinceExport,
+      resetHistory: resetHistory === true,
+      attemptCount: before.attemptCount,
     });
   });
 

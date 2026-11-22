@@ -450,6 +450,7 @@ describe('applyImport', () => {
     questionCreates: [],
     questionDisables: [],
     modifiedQuestionIds: [],
+    resetQuestionIds: [],
   };
 
   it('適用 RPC にペイロードを渡し結果を返す', async () => {

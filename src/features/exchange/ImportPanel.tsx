@@ -125,7 +125,7 @@ export function ImportPanel({ onHoldingChange }: ImportPanelSlotProps): ReactEle
     setApplying(true);
     setApplyError(null);
     try {
-      const res = await applyImport(buildApplyPayload(file, validated.snapshot, diff));
+      const res = await applyImport(buildApplyPayload(file, validated.snapshot, diff, new Set()));
       generation.current++;
       setResult(res);
       setFile(null);

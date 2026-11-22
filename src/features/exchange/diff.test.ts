@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Keyword } from '@/features/catalog/types';
-import { computeImportDiff, isQuestionModified } from './diff';
+import { computeImportDiff, isQuestionModified, summarizeReset } from './diff';
 import type { ImportFileV1 } from './format';
 import type { ImportSnapshot, SnapshotQuestion } from './importValidate';
 
@@ -271,5 +271,54 @@ describe('computeImportDiff', () => {
       snap,
     );
     expect(none.warnings).toEqual([]);
+  });
+});
+
+describe('解答履歴のリセット（16.3〜16.6）', () => {
+  const snap = () =>
+    snapshot({
+      questions: new Map([
+        ['q1', sq('q1', { attemptCount: 5 })],
+        ['q2', sq('q2', { attemptCount: 3 })],
+        ['qx', sq('qx', { status: 'disabled', attemptCount: 7 })],
+      ]),
+    });
+
+  it('修正の問題はファイルの指定と現在の出題数を持ち、after に resetHistory を含めない', () => {
+    const d = computeImportDiff(
+      file({ questions: { update: [update('q1', { stem: '新', resetHistory: true }), update('q2', { stem: '新' })] } }),
+      snap(),
+    );
+    expect(d.updated.map((u) => [u.id, u.resetHistory, u.attemptCount])).toEqual([
+      ['q1', true, 5],
+      ['q2', false, 3],
+    ]);
+    expect('resetHistory' in (d.updated[0]?.after ?? {})).toBe(false);
+  });
+
+  it('変更のない問題へのリセットの指定は警告になり、適用の対象にならない', () => {
+    const d = computeImportDiff(
+      file({ questions: { update: [update('q2', { stem: '新' }), update('q1', { resetHistory: true }), update('qx', { resetHistory: false })] } }),
+      snap(),
+    );
+    expect(d.unchanged).toEqual(['q1', 'qx']);
+    expect(d.warnings).toEqual([
+      {
+        severity: 'warning',
+        path: 'questions.update[1].resetHistory',
+        code: 'reset_ignored_unchanged',
+        message: '内容が変わらないため解答履歴はリセットされません',
+      },
+    ]);
+  });
+
+  it('summarizeReset は修正の問題のうち選ばれたものの件数と出題数の合計を返す', () => {
+    const d = computeImportDiff(
+      file({ questions: { update: [update('q1', { stem: '新' }), update('q2', { stem: '新' })] } }),
+      snap(),
+    );
+    expect(summarizeReset(d, new Set(['q1', 'q2', 'qx']))).toEqual({ questionCount: 2, attemptTotal: 8 });
+    expect(summarizeReset(d, new Set(['q2']))).toEqual({ questionCount: 1, attemptTotal: 3 });
+    expect(summarizeReset(d, new Set())).toEqual({ questionCount: 0, attemptTotal: 0 });
   });
 });

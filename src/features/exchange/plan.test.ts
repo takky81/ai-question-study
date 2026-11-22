@@ -66,7 +66,7 @@ const file = (k: Partial<ImportFileV1['keywords']>, q: Partial<ImportFileV1['que
 
 const build = (f: ImportFileV1) => {
   const s = snapshot();
-  return buildApplyPayload(f, s, computeImportDiff(f, s));
+  return buildApplyPayload(f, s, computeImportDiff(f, s), new Set());
 };
 
 describe('buildApplyPayload', () => {
@@ -180,5 +180,18 @@ describe('buildApplyPayload', () => {
       modifiedQuestionIds: [],
       expected: { keywords: [], questions: [] },
     });
+  });
+});
+
+describe('resetQuestionIds（16.8、16.9）', () => {
+  it('修正の問題のうち resetIds に含まれるものだけを修正の順で入れる', () => {
+    const f = file({}, { update: [update('q1', { stem: '新' }), update('q2', { stem: '新' }), update('q3')] });
+    const s = snapshot();
+    const d = computeImportDiff(f, s);
+    const p = buildApplyPayload(f, s, d, new Set(['q3', 'q2', 'q1', 'zz']));
+    expect(p.resetQuestionIds).toEqual(['q1', 'q2']);
+    expect(p.resetQuestionIds.every((id) => p.modifiedQuestionIds.includes(id))).toBe(true);
+    expect(buildApplyPayload(f, s, d, new Set(['q2'])).resetQuestionIds).toEqual(['q2']);
+    expect(buildApplyPayload(f, s, d, new Set()).resetQuestionIds).toEqual([]);
   });
 });

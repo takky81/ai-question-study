@@ -66,6 +66,8 @@ const DIFF: ImportDiff = {
       afterKeywordPaths: [['データベース', 'TCP']],
       flagsToResolve: [{ flag: 'defective', note: '正解が曖昧', createdAt: '2026-01-02T00:00:00Z' }],
       updatedSinceExport: true,
+      resetHistory: false,
+      attemptCount: 0,
     },
   ],
   unchanged: ['q9'],
