@@ -81,6 +81,12 @@ function answerCount(questionId: string): number {
   return Number(sqlOk(`select count(*) from public.answers where question_id = '${questionId}';`)[0]);
 }
 
+function answerKinds(questionId: string): string[] {
+  return sqlOk(
+    `select answer_kind || ':' || is_correct from public.answers where question_id = '${questionId}' order by answered_at;`,
+  );
+}
+
 function openFlags(questionId: string): string[] {
   return sqlOk(
     `select flag || coalesce(':' || note, '') from public.question_flags
@@ -145,6 +151,8 @@ let uiSubject: { id: string; name: string };
 let handSubject: { id: string; name: string };
 let guessWrongSubject: { id: string; name: string };
 let guessWrongQuestion: string;
+let keySubject: { id: string; name: string };
+let keyQuestions: string[];
 
 test.beforeAll(async ({}, testInfo) => {
   run = `${NAME_PREFIX}${testInfo.project.name}-${Date.now()}`;
@@ -193,6 +201,11 @@ test.beforeAll(async ({}, testInfo) => {
   guessWrongSubject = await createSubject('推測誤答');
   const gk = await createKeyword(guessWrongSubject.id, '推測語');
   guessWrongQuestion = await createQuestion(guessWrongSubject.id, '推問', [gk]);
+
+  keySubject = await createSubject('ショートカット');
+  const kk = await createKeyword(keySubject.id, 'ショートカット語');
+  keyQuestions = [];
+  for (const stem of ['鍵問1', '鍵問2', '鍵問3']) keyQuestions.push(await createQuestion(keySubject.id, stem, [kk]));
 });
 
 test.afterAll(async () => {
@@ -810,6 +823,77 @@ test.describe('レスポンシブ・キーボード・テーマ・導線', () =>
     await page.getByRole('button', { name: `${stem}の誤答`, exact: true }).click();
     await waitSaved(page);
     await expect(statsBar(page)).toContainText('× 不正解');
+  });
+});
+
+test.describe('キーボードショートカット', () => {
+  test('1 で解答、Enter で次へ、Shift+2 で「？」エリアの解答、入力欄では無効、N で次へ、? で一覧、0 で「わからない」（13.1、13.2、13.4、13.6、13.9、13.11、13.12）', async ({
+    page,
+  }, testInfo) => {
+    test.skip(testInfo.project.name !== 'desktop', 'PC 向けの機能のため 1280×800 で確認する');
+    const heading = (stem: string) => page.getByRole('heading', { name: stem, exact: true });
+    const [k1, k2, k3] = keyQuestions as [string, string, string];
+
+    // 鍵問1: 新しい問題では見出しにフォーカスがあり、1 で1番目（正解）を通常の解答として判定する（13.1）
+    await openPlay(page, keySubject.id);
+    await expect(heading('鍵問1')).toBeFocused();
+    await expect(nextButton(page)).toHaveCount(0);
+    await page.keyboard.press('Digit1');
+    await expect(choiceItem(page, '鍵問1の正解')).toHaveClass(/mark-correct/);
+    await expect(choiceItem(page, '鍵問1の正解')).toHaveClass(/choice-selected/);
+    await expect(nextButton(page)).toBeVisible();
+    await waitSaved(page);
+    expect(answerKinds(k1)).toEqual(['normal:true']);
+
+    // 判定後、操作できる要素にフォーカスがない状態の Enter で次の問題へ（13.6）
+    await expect(heading('鍵問1')).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(heading('鍵問2')).toBeVisible();
+
+    // 鍵問2: Shift+2 で2番目（誤答）を「？」エリアの解答として判定する（13.2）
+    await expect(heading('鍵問2')).toBeFocused();
+    await page.keyboard.press('Shift+Digit2');
+    await expect(choiceItem(page, '鍵問2の誤答')).toHaveClass(/mark-incorrect/);
+    await expect(choiceItem(page, '鍵問2の誤答')).toHaveClass(/choice-selected/);
+    await expect(choiceItem(page, '鍵問2の正解')).toHaveClass(/mark-correct/);
+    await waitSaved(page);
+    expect(answerKinds(k2)).toEqual(['guess:false']);
+
+    // フラグの自由入力欄で n1 と入力しても、文字が入るだけで次へ進まない（13.12）
+    const comment = page.getByLabel('疑義の内容（自由入力）');
+    await comment.click();
+    await page.keyboard.type('n1');
+    await expect(comment).toHaveValue('n1');
+    await expect(comment).toBeFocused();
+    await expect(heading('鍵問2')).toBeVisible();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    expect(answerKinds(k2)).toEqual(['guess:false']);
+
+    // 見出しにフォーカスを移すと N で次の問題へ（13.6）
+    await heading('鍵問2').focus();
+    await page.keyboard.press('KeyN');
+    await expect(heading('鍵問3')).toBeVisible();
+    expect(openFlags(k2)).toEqual(['comment:n1']);
+
+    // 鍵問3: ? で一覧が開き、Escape で閉じて見出しにフォーカスが戻る（13.9、13.11）
+    await expect(heading('鍵問3')).toBeFocused();
+    await page.keyboard.press('?');
+    const dialog = page.getByRole('dialog', { name: 'キーボードショートカット' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole('button', { name: '閉じる' })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(heading('鍵問3')).toBeFocused();
+    expect(answerKinds(k3)).toEqual([]);
+
+    // 0 で「わからない」を選択し、誤答として判定する（13.4）
+    await page.keyboard.press('Digit0');
+    const unknown = choiceItem(page, 'わからない');
+    await expect(unknown).toHaveClass(/mark-incorrect/);
+    await expect(unknown).toHaveClass(/choice-selected/);
+    await expect(choiceItem(page, '鍵問3の正解')).toHaveClass(/mark-correct/);
+    await waitSaved(page);
+    expect(answerKinds(k3)).toEqual(['unknown:false']);
   });
 });
 
