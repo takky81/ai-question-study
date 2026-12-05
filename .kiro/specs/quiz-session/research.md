@@ -126,3 +126,16 @@
 - 発見: 基盤の正誤色は「正解＝赤（`--c-correct`）、不正解＝青（`--c-incorrect`）」で、選択肢の ○× と同じ。要件 12.7 に従い、成績表示もこのトークンを使う（緑／赤は採用しない）。
 - 決定: 正誤は `sessionReducer` に新しい状態を足さず、`selection` と `correctChoiceId` から画面側で導く。判定式は `answered` と同じにし、成績の加算と色を一致させる。
 - 決定: レイアウトのずれ（12.8）を防ぐため、通常時も透明の枠と正誤の文字の領域を確保する。
+
+## 2026-12-05: 解答画面のキーボードショートカット（Requirement 13）
+
+- 調査範囲: 軽量（`QuizPlayPage` の `answer`／「次へ」の処理と `leaveAfterFlush`、`sessionReducer` の `answered`／`next` の条件、`ChoiceList` の表示順とボタンの `disabled`、`AppLayout` の document の `keydown`、catalog の `ConfirmDialog`）。外部ライブラリは使わない（ショートカットのライブラリを入れるほどの規模ではなく、`tech.md` のパッケージ追加の方針にも合わせる）。
+- 発見: 既存の document の `keydown` は `AppLayout` のメニューを閉じる `Escape` だけで、メニューが開いているときに限る。解答画面のショートカットは一覧が開いているときだけ `Escape` を使うため衝突しない。
+- 発見: `sessionReducer` は `answered` を `phase === 'answering'` のときだけ、`next` を `judged` かつ `saved` のときだけ受け付ける。ショートカットはこの既存の条件と「次へ」ボタンの処理（`leaveAfterFlush`）を通すだけで 3.5、7.6 を満たす。
+- 発見: 新しい問題で問題文の見出し（`tabIndex=-1`）にフォーカスが移り、クリックで解答したボタンは `disabled` になる。どちらも「操作できる要素」ではないため、`1` → `Enter` の連続操作で `Enter` が奪われない。
+- 決定: 数字は `KeyboardEvent.code`（`DigitN`）で判定する。JIS 配列では `Shift`+`2` の `key` が `"` になるなど、配列で文字が変わるため（13.3）。`?` は逆に配列でキーの位置が変わるため `key` で判定する。テンキーは `Shift` を押すと NumLock の状態で別のキーとして届くため、「？」エリアは数字の段だけにし、通常の選択と「わからない」はテンキーでも受け付ける。
+- 決定: 自動リピート（`event.repeat`）は無視する。数字を押し続けたまま次の問題に進んだときに、次の問題へ意図しない解答をしないため。
+- 決定: キーの解釈を DOM から切り離した純粋関数 `resolveShortcut` にし、表で単体テストする。購読はフックに分け、`QuizPlayPage` の増分を小さくする。
+- 決定: 一覧は `ConfirmDialog` と同じ `<dialog>` のモーダルとフォーカスを戻す方式にする。catalog の部品は import せず、quiz に置く（依存方向 quiz → catalog/types だけを守る）。
+- 合成（Synthesis）: 一覧の内容は `SHORTCUT_HELP` の定数1つを正本にし、ダイアログとテストで共有する。共通のショートカットの仕組み（アプリ全体）は、他の画面に要件がないため作らない。
+

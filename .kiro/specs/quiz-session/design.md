@@ -34,6 +34,7 @@
 - 内部 SQL 関数: `quiz_private.srs_next`（SRS の更新計算）、`quiz_private.resolve_question_flags`（フラグの解消。他の RPC の内部からだけ呼ぶ）、`quiz_private.guard_direct_write`（トリガー関数）
 - 出題順・セッション進行の純粋関数（`src/features/quiz/order.ts`、`session.ts`）
 - 出題範囲の選択画面、解答画面と、`APP_ROUTES` に追加する行
+- 解答画面のキーボードショートカットのキー割り当てと一覧（`src/features/quiz/shortcuts.ts`。解答画面の中だけで有効にし、他の画面や共通レイアウトのキー操作は持たない）
 
 ### Out of Boundary
 
@@ -41,6 +42,7 @@
 - 取込 RPC 本体と、どの問題を「修正された」とみなすかの判定（question-exchange が決め、`quiz_private.resolve_question_flags` を呼ぶ）
 - フラグ・集計の出力形式（question-exchange）、ヒストグラムのビン分け（learning-stats）
 - app-foundation の契約（`AppRoute`、`fetchAllPages`、`AppLayout`、テーマトークン、共通 class、`supabase` client）の変更
+- アプリ全体のキーボードショートカットの仕組み（本 spec のショートカットは解答画面の中だけのもので、共通の仕組みにはしない）
 
 ### Allowed Dependencies
 
@@ -58,6 +60,7 @@
 - `quiz_private.resolve_question_flags` の引数・返り値・権限・配置スキーマの変更、`supabase/config.toml` の `[api] schemas` への `quiz_private` の追加
 - 直接書き込みの拒否方式（`quiz.write_via_rpc` 設定）の変更（取込 RPC がフラグを書く場合に影響する）
 - 上流の `servable_questions` の条件、`keyword_subtree_ids` の返り値の変更（本 spec の集計に波及する）
+- 共通レイアウト（`AppLayout`）や他の画面に document の `keydown` の処理を追加する変更（解答画面のショートカットと衝突しうる。現状は `AppLayout` のメニューを閉じる `Escape` だけ）
 
 ## Architecture
 
@@ -190,6 +193,12 @@ e2e/
   - `src/features/quiz/QuestionStatsBar.tsx` — prop `outcome` を受け取り、判定後は枠・背景・文字を正誤の色にし、「○ 正解」「× 不正解」を併記する
   - `src/features/quiz/QuizPlayPage.tsx` — `state` から `outcome` を導いて `QuestionStatsBar` に渡す
   - `src/features/quiz/QuestionStatsBar.test.tsx`、`QuizPlayPage.test.tsx`、`e2e/quiz.spec.ts` — テストの追加
+- 2026-12-05 の要件変更（Requirement 13）で変更するファイル（DB・RPC・共通レイアウト・`session.ts`・`ChoiceList` の変更なし）:
+  - `src/features/quiz/shortcuts.ts`（新規）— キー入力を解答画面の操作に変換する純粋関数 `resolveShortcut` と、一覧に表示するキー割り当ての定数 `SHORTCUT_HELP`
+  - `src/features/quiz/useQuizShortcuts.ts`（新規）— document の `keydown` を購読し、`resolveShortcut` の結果を画面のハンドラに渡すフック
+  - `src/features/quiz/ShortcutHelpDialog.tsx`（新規）— `?` で開閉するショートカットの一覧（`<dialog>` のモーダル）
+  - `src/features/quiz/QuizPlayPage.tsx` — 一覧の開閉の state を持ち、フックに現在の状態とハンドラ（解答・次へ・一覧の開閉）を渡す
+  - `src/features/quiz/shortcuts.test.ts`（新規）、`ShortcutHelpDialog.test.tsx`（新規）、`QuizPlayPage.test.tsx`、`e2e/quiz.spec.ts` — テストの追加
 - `supabase/seed.sql` — E2E 用に、出題対象・無効・削除の問題と途中ノードへの紐づけを含む科目と、1,050 問・1,200 キーワードの大量データ用科目を追加する（ローカル専用）
 
 ## System Flows
@@ -343,6 +352,21 @@ sequenceDiagram
 | 12.7 | 選択肢と同じ基盤の正誤色、両テーマで判別可 | QuestionStatsBar | 既存の `mark-correct`／`mark-incorrect` と `--c-correct`／`--c-incorrect` | — |
 | 12.8 | 大きさ・位置を変えない | QuestionStatsBar | 枠・余白は常に同じ幅で描き（通常時は透明の枠）、正誤の文字の領域は常に幅を確保する | — |
 | 12.9 | 配置にかかわらず同じ色分け | QuestionStatsBar | `side` を受け取らない | — |
+| 13.1 | `1`〜`9` で n 番目を通常の解答 | shortcuts.ts、QuizPlayPage | `code` が `Digit1`〜`Digit9`／`Numpad1`〜`Numpad9` かつ `Shift` なし → `{ type: 'answer', kind: 'normal', index }`。`current.choices[index - 1]`（`ChoiceList` の表示順と同じ配列）で `answer` | — |
+| 13.2 | `Shift`+`1`〜`9` で「？」エリアの解答 | shortcuts.ts、QuizPlayPage | `code` が `Digit1`〜`Digit9` かつ `Shift` あり → `kind: 'guess'` | — |
+| 13.3 | 配列によらずキーの位置で判定 | shortcuts.ts | 数字は `event.key` ではなく `event.code` で判定する | — |
+| 13.4 | `0` で「わからない」 | shortcuts.ts、QuizPlayPage | `Digit0`／`Numpad0` かつ `Shift` なし → `{ type: 'unknown' }` → `answer('unknown', null)` | — |
+| 13.5 | 対応する選択肢がなければ何もしない | shortcuts.ts | `index > choiceCount` なら `null`（既定の動作も止めない） | — |
+| 13.6 | 判定後に `Enter`／`N` で次へ | shortcuts.ts、QuizPlayPage | `phase = 'judged'` で `key` が `Enter`／`n`／`N` → `{ type: 'next' }` → 「次へ」ボタンと同じ `leaveAfterFlush(() => dispatch({ type: 'next' }))` | — |
+| 13.7 | 操作できる要素にフォーカスがあれば `Enter` はその要素の操作 | shortcuts.ts、useQuizShortcuts | `target.interactive` が真なら `Enter` は `null` | — |
+| 13.8 | 判定後は数字キーで解答しない | shortcuts.ts | 数字は `phase = 'answering'` のときだけ解決する（`sessionReducer` の `answered` も同じ条件で無視する） | — |
+| 13.9 | `?` で一覧、`?`／`Esc` で閉じる | shortcuts.ts、ShortcutHelpDialog、QuizPlayPage | `key === '?'` → `toggleHelp`。一覧の表示中の `Escape` → `closeHelp` | — |
+| 13.10 | 一覧の表示中は閉じる操作以外を受け付けない | shortcuts.ts | `helpOpen` が真なら `?`／`Escape` 以外は `null` | — |
+| 13.11 | 閉じたら元の位置にフォーカスを戻す | ShortcutHelpDialog | 開いたときの `document.activeElement` を保持し、閉じたときに `focus()` | — |
+| 13.12 | 入力欄・変換中・`Ctrl`/`Alt`/`Meta` では無効 | shortcuts.ts、useQuizShortcuts | `target.editable`、`isComposing`（または `keyCode === 229`）、`ctrlKey`／`altKey`／`metaKey` のいずれかで `null`。`null` のときは `preventDefault` しない | — |
+| 13.13 | 記録完了までの二重解答・次への禁止 | QuizPlayPage | 次へは `recordStatus === 'saved'` のときだけ（ボタンの `disabled` と同じ条件）、`leaving` で二重を無視。`sessionReducer` の既存の条件（3.5）も効く。自動リピート（`event.repeat`）は無視する | — |
+| 13.14 | 配置・幅によらず同じキー | shortcuts.ts | `resolveShortcut` は配置と幅を受け取らない | — |
+| 13.15 | 問題を表示していない間は解答・次へを受け付けない | shortcuts.ts | `phase` が `answering`／`judged` 以外（`loading`／`error`／`finished`）では `?` 以外を `null` | — |
 
 ## Components and Interfaces
 
@@ -367,6 +391,9 @@ sequenceDiagram
 | flagAutosave.ts | quiz | 自動保存の直列化と集約 | 7.2, 7.4–7.6, 7.9 | api.ts (P0) | Service |
 | SessionSummary | quiz UI | 終了表示 | 2.5 | — | — |
 | routes.tsx（変更） | app | 導線と保護 | 10.1 | APP_ROUTES (P0) | — |
+| shortcuts.ts | quiz | キー入力の解釈とキー割り当ての一覧 | 13.1–13.10, 13.12, 13.14, 13.15 | — | Service |
+| useQuizShortcuts.ts | quiz UI | document の `keydown` の購読 | 13.7, 13.12 | shortcuts.ts (P0) | — |
+| ShortcutHelpDialog | quiz UI | ショートカットの一覧 | 13.9, 13.11 | shortcuts.ts (P0) | — |
 
 ### DB
 
@@ -666,6 +693,76 @@ export function choiceDisplayState(
   - 配置（`side`）は受け取らず、右手用・左手用で同じ表示にする（12.9）。
 - `QuizPlayPage`: `deriveOutcome(state)` を同じファイル内の関数で定義する。`phase === 'judged'` かつ `selection !== null` のときだけ、`selection.choiceId !== null && selection.choiceId === correctChoiceId` なら `'correct'`、それ以外は `'incorrect'` を返し、それ以外の phase では `null` を返す（12.3、12.5、12.6）。判定は `sessionReducer` の `answered` と同じ式なので、成績の数え方と色が一致する。`sessionReducer` は変更しない。
 
+#### キーボードショートカット（Requirement 13、2026-12-05）
+
+- 解答画面の中だけで有効にする。購読は `QuizPlayPage` のマウント中だけ行い、他の画面や `AppLayout` には手を入れない。DB・RPC・`sessionReducer`・`ChoiceList` は変更しない。ショートカットは既存の操作（`answer`、「次へ」の処理）を呼ぶだけなので、記録・SRS・フラグ・正誤表示の要件（3〜7、12）はクリックと同じく満たされる。
+- `shortcuts.ts`（純粋関数。DOM に依存しない）:
+
+```typescript
+export type ShortcutKeyInput = {
+  key: string; // KeyboardEvent.key
+  code: string; // KeyboardEvent.code（数字の判定に使う）
+  shiftKey: boolean;
+  ctrlKey: boolean;
+  altKey: boolean;
+  metaKey: boolean;
+  isComposing: boolean; // KeyboardEvent.isComposing または keyCode === 229
+  repeat: boolean;
+};
+export type ShortcutTarget = {
+  editable: boolean; // 文字の入力欄（input の文字系 type、textarea、select、contenteditable）
+  interactive: boolean; // ボタン・リンク・チェックボックスなど、Enter で既定の操作がある要素（editable を含む）
+};
+export type ShortcutContext = {
+  phase: SessionState['phase'];
+  choiceCount: number; // 「わからない」を含まない選択肢の数
+  helpOpen: boolean;
+};
+export type ShortcutAction =
+  | { type: 'answer'; kind: 'normal' | 'guess'; index: number } // index は 1 始まり
+  | { type: 'unknown' }
+  | { type: 'next' }
+  | { type: 'toggleHelp' }
+  | { type: 'closeHelp' };
+
+export function resolveShortcut(
+  input: ShortcutKeyInput,
+  target: ShortcutTarget,
+  context: ShortcutContext,
+): ShortcutAction | null;
+
+export const SHORTCUT_HELP: readonly { keys: string; description: string; when: string }[];
+```
+
+- `resolveShortcut` の判定順（最初に当てはまったものを返す）:
+  1. `ctrlKey`／`altKey`／`metaKey`、`isComposing`、`repeat`、`target.editable` のいずれかが真なら `null`（13.12、13.13）。
+  2. `helpOpen` が真なら、`key === '?'` または `key === 'Escape'` のとき `closeHelp`、それ以外は `null`（13.9、13.10）。
+  3. `key === '?'` なら `toggleHelp`（13.9。`?` は配列によって押すキーが違うため、文字の `key` で判定する）。
+  4. `phase === 'answering'` のとき:
+     - `code` が `DigitN`（N は 1〜9）: `Shift` ありなら `kind: 'guess'`、なしなら `kind: 'normal'`。`code` が `NumpadN`（N は 1〜9）かつ `Shift` なしなら `kind: 'normal'`（テンキーは `Shift` で別のキーになるため、「？」エリアは数字の段だけにする）（13.1〜13.3）。
+     - `N > choiceCount` なら `null`（13.5）。
+     - `code` が `Digit0`／`Numpad0` かつ `Shift` なしなら `unknown`（13.4）。
+  5. `phase === 'judged'` のとき、`key` が `n`／`N`、または `key === 'Enter'` かつ `target.interactive` が偽なら `next`（13.6、13.7）。数字は解決しない（13.8）。
+  6. それ以外（`loading`／`error`／`finished` を含む）は `null`（13.15）。
+- `SHORTCUT_HELP`: 一覧の行（`1`〜`9`／`Shift` + `1`〜`9`／`0`／`Enter` または `N`／`?`）を、キー、動作、有効な状態（判定前・判定後・いつでも）の3列で持つ。一覧の表示の正本とし、`ShortcutHelpDialog` はこれを表にするだけにする。
+- `useQuizShortcuts(context: ShortcutContext, onAction: (a: ShortcutAction) => void): void`:
+  - `useEffect` で `document` に `keydown` を1回だけ登録し、最新の `context` と `onAction` は ref で参照する（解答のたびに付け外ししない）。
+  - `event.target` から `ShortcutTarget` を作る（`editable`: `textarea`、`select`、`isContentEditable`、`input` のうち `checkbox`／`radio`／`button`／`submit`／`reset`／`range`／`color`／`file` 以外。`interactive`: `editable` に加え `button`、`a[href]`、`input`、`summary`、`[role=button]` などの `closest` で判定し、`disabled` の要素は含めない。マウスで選択肢を押すとそのボタンが判定後に `disabled` になるが、ブラウザによっては `event.target` がそのボタンのまま届くため、含めると `1`（クリック）→ `Enter` で次へ進めなくなる）。
+  - `resolveShortcut` が `null` 以外を返したときだけ `event.preventDefault()` して `onAction` を呼ぶ。`null` のときは何もしない（ブラウザ・入力欄の動作を妨げない。13.12）。
+- `ShortcutHelpDialog`（`{ open: boolean; onClose: () => void }`）:
+  - `ConfirmDialog`（catalog）と同じ方式で `<dialog>` をモーダル表示し（`showModal` がない環境では `open` 属性）、開いたときの `document.activeElement` を保持して、閉じたときにそこへフォーカスを戻す（13.11）。catalog の部品は import しない（依存方向を守る）。
+  - 見出し「キーボードショートカット」、`SHORTCUT_HELP` の表、「閉じる」ボタン（`tap-target focus-ring`、開いたときにフォーカス）を持つ。
+  - `dialog` の `cancel` イベント（ブラウザの `Esc`）は `preventDefault` して `onClose` を呼ぶ。`?`／`Esc` は document の購読側の `closeHelp` で閉じる（`Esc` の `preventDefault` で `cancel` は起きない。どちらが先でも閉じる結果は同じ）。
+- `QuizPlayPage`:
+  - `const [helpOpen, setHelpOpen] = useState(false)` を持ち、`ShortcutHelpDialog` を section の末尾に置く（どの phase でも開ける）。
+  - `useQuizShortcuts({ phase: state.phase, choiceCount: current?.choices.length ?? 0, helpOpen }, onShortcut)`。`onShortcut` は:
+    - `answer`: `current.choices[index - 1]` があれば既存の `answer(kind, choice.id)`。
+    - `unknown`: `answer('unknown', null)`。
+    - `next`: `state.recordStatus === 'saved'` のときだけ、「次へ」ボタンと同じ `leaveAfterFlush(() => dispatch({ type: 'next' }))`（13.13）。
+    - `toggleHelp`／`closeHelp`: `setHelpOpen`。
+  - 新しい問題で問題文の見出し（`tabIndex=-1`、操作できる要素ではない）にフォーカスを移す既存の動作により、`1` → `Enter` の連続操作がそのまま通る。クリックで解答した場合は押したボタンが `disabled` になりフォーカスが `body` に移るため、`Enter` で次へ進める。
+  - 選択肢に番号は表示しない（要件の範囲外。キーは `?` の一覧で確かめる）。
+
 #### QuestionStatsBar / AnswerFeedback / SessionSummary
 
 - `QuestionStatsBar`: 「正答 3 / 出題 5（60%）」の形式。出題数 0 は「未出題」。判定後は `session.stats` の更新値を表示する（6.1〜6.3）。
@@ -793,6 +890,7 @@ erDiagram
 - `QuestionStatsBar.test.tsx`: 未出題の表示と判定後の更新（6.1〜6.3）
 
 - 成績表示の色分け（Requirement 12）: `QuestionStatsBar.test.tsx` — `outcome=null` で正誤の文字が空で `border-transparent`、`'correct'` で「○ 正解」と `mark-correct`、`'incorrect'` で「× 不正解」と `mark-incorrect`（12.1、12.2、12.4、12.5）。`QuizPlayPage.test.tsx` — 正解の選択で「○ 正解」、誤答・「わからない」で「× 不正解」、「？」エリアで正解を選ぶと「○ 正解」、次の問題で正誤の文字が消える、左手用でも同じ表示（12.3、12.6、12.9）。
+- キーボードショートカット（Requirement 13）: `shortcuts.test.ts` — 判定前の `Digit1`〜`Digit9`／`Numpad1` で `normal`、`Shift`+`Digit2` で `guess`（`key` が `"` や `@` でも同じ）、`Shift`+`Numpad2` は `null`、`Digit0`／`Numpad0` で `unknown`、選択肢の数を超える数字で `null`、判定後の数字で `null`、判定後の `Enter`（非操作要素）・`n`・`N` で `next`、`target.interactive` での `Enter` は `null` だが `N` は `next`、`disabled` のボタンが `target` のときの `Enter` は `next`（`useQuizShortcuts` の `ShortcutTarget` の作り方とあわせて確かめる）、`?` で `toggleHelp`、一覧の表示中は `?`／`Escape` だけ `closeHelp` で数字・`Enter` は `null`、`ctrlKey`／`altKey`／`metaKey`／`isComposing`／`repeat`／`target.editable` で `null`、`loading`／`error`／`finished` で数字・`Enter` は `null` で `?` は有効（13.1〜13.10、13.12〜13.15）。`ShortcutHelpDialog.test.tsx` — `open` で見出しと `SHORTCUT_HELP` の全行が表示され「閉じる」にフォーカスがある、「閉じる」で `onClose`、閉じると開く前の要素にフォーカスが戻る（13.9、13.11）。`QuizPlayPage.test.tsx` — `1` で1番目、`Shift`+`Digit2` で2番目の「？」エリア、`0` で「わからない」として `recordAnswer` が呼ばれる。記録中の `Enter` は進まず、記録後の `Enter`／`N` で次の問題になる。フラグの自由入力欄で `n` や数字を入力しても解答・遷移しない。`?` で一覧が開き `Escape` で閉じる。一覧の表示中の数字では解答しない。左手用でも同じ（13.1、13.2、13.4、13.6、13.10、13.12〜13.14）。
 - 配置の切り替え（Requirement 11）: `HandednessToggle.test.tsx` — 初期は「右手用」が `aria-pressed="true"`、「左手用」のクリックと Enter／Space で `onChange('left')`（11.1、11.8）。`ChoiceList.test.tsx` — `side='left'` で各行の最初の子が「？」ボタン（判定後は `mark-cell`）で `border-r` を持ち、`side='right'` で最後の子になる（11.3、11.4）。`QuizPlayPage.test.tsx` — 判定後に「左手用」に切り替えても選択・正誤・フラグの入力・成績が変わらず、「次へ」の親に `left-4` が付く。次の問題に進んでも左手用のまま（11.5、11.6）。
 
 ### E2E Tests（Playwright、ローカル Supabase、直列）
@@ -821,6 +919,7 @@ erDiagram
   - クライアントから `rpc('resolve_question_flags')` と `schema('quiz_private').rpc('resolve_question_flags')` が失敗する。テスト用の SQL 接続（`set role authenticated` と JWT クレームの設定）で、例外で終わるトランザクション内の呼び出しがロールバックされ、成功時は `open` だけが `resolved` になって `resolved_at` が記録され、解消済みの行が残り、変更できない（8.1〜8.5）
 
 - 成績表示の色分け（Requirement 12）は `e2e/quiz.spec.ts` に追加する: 390×844 で、判定前は成績表示に正誤の文字がない。正解を選ぶと成績表示に「○ 正解」が出て、成績表示の `boundingBox` の高さと上端が判定前と同じ。次の問題で文字が消え、誤答で「× 不正解」が出る（12.1、12.2、12.4〜12.8）。
+- キーボードショートカット（Requirement 13）は `e2e/quiz.spec.ts` に追加する: desktop で、`1` を押すと判定され「次へ」が出る。`Enter` で次の問題に進み、`Shift+Digit2` で2番目の選択肢が「？」エリアの解答として判定される（`guess` の記録は既存の `quiz-db.spec.ts` の確認に委ねる）。次の問題で `0` を押すと「わからない」が選択・誤答になる。`?` で一覧のダイアログが表示され、`Escape` で閉じて問題文の見出しにフォーカスが戻る。フラグの自由入力欄に `n1` を入力しても画面が変わらない（13.1、13.2、13.4、13.6、13.9、13.11、13.12）。
 - 配置の切り替え（Requirement 11）は `e2e/quiz.spec.ts` に追加する: 390×844 で、解答画面を開くと「右手用」が選択中で「？」エリアが選択肢の右端にある。「左手用」に切り替えると「？」エリアの `boundingBox` が選択領域より左にあり、判定後の「次へ」がビューポート内の左下にあり、下端が下部導線の上端より上、最下部までスクロールしても最後の内容の下端が「次へ」の上端より上にある。次の問題でも左手用のまま。再読み込みと「終了」→再開始で右手用に戻る（11.2〜11.4、11.6、11.7、11.9）。
 
 ## Security Considerations
