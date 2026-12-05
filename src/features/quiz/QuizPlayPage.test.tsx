@@ -1,5 +1,5 @@
 // 解答画面: 解いて次へ、記録失敗と再試行（同じ冪等キー）、出題対象外のスキップ、全問解答で終了表示、不正な範囲の置換遷移
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -430,6 +430,144 @@ describe('QuizPlayPage', () => {
       await user.click(screen.getByRole('button', { name: '左手用' }));
       await user.click(screen.getByRole('button', { name: `${s1}正解` }));
       expect(await screen.findByText('○ 正解')).toBeInTheDocument();
+    });
+  });
+
+  describe('キーボードショートカット（13.1、13.2、13.4、13.6、13.7、13.10、13.12〜13.15）', () => {
+    // フォーカスのある要素（なければ body）で keydown を起こす。戻り値は既定の動作を止めなかったとき true
+    function press(init: { key: string; code?: string; shiftKey?: boolean }): boolean {
+      const target = document.activeElement instanceof HTMLElement ? document.activeElement : document.body;
+      return fireEvent.keyDown(target, init);
+    }
+    const other = (s: string) => (s === '問1' ? '問2' : '問1');
+    const idOf = (s: string) => (s === '問1' ? Q1 : Q2);
+
+    it('`1` で1番目の選択肢を通常の解答として記録し、既定の動作を止める（13.1）', async () => {
+      renderPage();
+      const s1 = await firstStem();
+      await waitFor(() => expect(screen.getByRole('heading', { name: s1 })).toHaveFocus());
+      expect(press({ key: '1', code: 'Digit1' })).toBe(false);
+      await waitFor(() => expect(m.recordAnswer).toHaveBeenCalledTimes(1));
+      expect(m.recordAnswer.mock.calls[0]?.[0]).toMatchObject({ choiceId: `${idOf(s1)}-c1`, kind: 'normal' });
+      expect(await screen.findByText('○ 正解')).toBeInTheDocument();
+    });
+
+    it('`Shift`+`Digit2` で2番目の選択肢を「？」エリアの解答として記録する（`key` が配列で違っても同じ。13.2）', async () => {
+      renderPage();
+      const s1 = await firstStem();
+      press({ key: '"', code: 'Digit2', shiftKey: true });
+      await waitFor(() => expect(m.recordAnswer).toHaveBeenCalledTimes(1));
+      expect(m.recordAnswer.mock.calls[0]?.[0]).toMatchObject({ choiceId: `${idOf(s1)}-c2`, kind: 'guess' });
+    });
+
+    it('`0` で「わからない」として記録する（13.4）', async () => {
+      renderPage();
+      await firstStem();
+      press({ key: '0', code: 'Digit0' });
+      await waitFor(() => expect(m.recordAnswer).toHaveBeenCalledTimes(1));
+      expect(m.recordAnswer.mock.calls[0]?.[0]).toMatchObject({ choiceId: null, kind: 'unknown' });
+      expect(await screen.findByText('× 不正解')).toBeInTheDocument();
+    });
+
+    it('記録中の `Enter` では進まず、記録後の `Enter`／`N` で次の問題になる（13.6、13.13）', async () => {
+      let resolveRecord: (r: AnswerResult) => void = () => {};
+      m.recordAnswer.mockImplementationOnce(() => new Promise<AnswerResult>((r) => (resolveRecord = r)));
+      renderPage();
+      const s1 = await firstStem();
+      press({ key: '1', code: 'Digit1' });
+      await screen.findByText('解答を記録中…');
+      press({ key: 'Enter', code: 'Enter' });
+      press({ key: 'n', code: 'KeyN' });
+      await Promise.resolve();
+      expect(screen.getByRole('heading', { name: s1 })).toBeInTheDocument();
+      expect(m.getQuizQuestion).toHaveBeenCalledTimes(1);
+
+      resolveRecord(result(true, `${idOf(s1)}-c1`));
+      await waitFor(() => expect(screen.getByRole('button', { name: '次へ' })).toBeEnabled());
+      press({ key: 'Enter', code: 'Enter' });
+      const s2 = other(s1);
+      await screen.findByRole('heading', { name: s2 });
+
+      press({ key: '2', code: 'Digit2' });
+      await waitFor(() => expect(screen.getByRole('button', { name: '次へ' })).toBeEnabled());
+      press({ key: 'N', code: 'KeyN', shiftKey: true });
+      expect(await screen.findByText(/2 問解答、正答 1 問/)).toBeInTheDocument();
+    });
+
+    it('クリックで無効になった選択肢ボタンが対象の `Enter` でも次へ進む（13.7）', async () => {
+      const user = userEvent.setup();
+      renderPage();
+      const s1 = await firstStem();
+      const choice = screen.getByRole('button', { name: `${s1}正解` });
+      await user.click(choice);
+      await waitFor(() => expect(screen.getByRole('button', { name: '次へ' })).toBeEnabled());
+      expect(choice).toBeDisabled();
+      fireEvent.keyDown(choice, { key: 'Enter', code: 'Enter' });
+      await screen.findByRole('heading', { name: other(s1) });
+    });
+
+    it('操作できる要素（フラグのチェックボックス）にフォーカスがあるときの `Enter` では進まない（13.7）', async () => {
+      const user = userEvent.setup();
+      renderPage();
+      const s1 = await judgeFirst(user);
+      const checkbox = screen.getByLabelText('問う価値が低い');
+      expect(fireEvent.keyDown(checkbox, { key: 'Enter', code: 'Enter' })).toBe(true);
+      await Promise.resolve();
+      expect(screen.getByRole('heading', { name: s1 })).toBeInTheDocument();
+    });
+
+    it('フラグの自由入力欄で `n` や数字を入力しても解答・遷移せず、入力を妨げない（13.12）', async () => {
+      const user = userEvent.setup();
+      renderPage();
+      const s1 = await judgeFirst(user);
+      const textarea = screen.getByLabelText('疑義の内容（自由入力）');
+      expect(fireEvent.keyDown(textarea, { key: 'n', code: 'KeyN' })).toBe(true);
+      await user.type(textarea, 'n1N0');
+      expect(textarea).toHaveValue('n1N0');
+      expect(screen.getByRole('heading', { name: s1 })).toBeInTheDocument();
+      expect(m.recordAnswer).toHaveBeenCalledTimes(1);
+      expect(m.getQuizQuestion).toHaveBeenCalledTimes(1);
+    });
+
+    it('`?` で一覧が開き、`Escape` で閉じる。一覧の表示中の数字では解答しない（13.9、13.10）', async () => {
+      renderPage();
+      await firstStem();
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(press({ key: '?', code: 'Slash', shiftKey: true })).toBe(false);
+      expect(await screen.findByRole('dialog', { name: 'キーボードショートカット' })).toBeInTheDocument();
+      press({ key: '1', code: 'Digit1' });
+      press({ key: '0', code: 'Digit0' });
+      await Promise.resolve();
+      expect(m.recordAnswer).not.toHaveBeenCalled();
+      press({ key: 'Escape', code: 'Escape' });
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      // 閉じた後は解答できる
+      press({ key: '1', code: 'Digit1' });
+      await waitFor(() => expect(m.recordAnswer).toHaveBeenCalledTimes(1));
+    });
+
+    it('左手用でも同じキーで解答して次へ進む（13.14）', async () => {
+      const user = userEvent.setup();
+      renderPage();
+      const s1 = await firstStem();
+      await user.click(screen.getByRole('button', { name: '左手用' }));
+      screen.getByRole('heading', { name: s1 }).focus();
+      press({ key: '"', code: 'Digit2', shiftKey: true });
+      await waitFor(() => expect(m.recordAnswer).toHaveBeenCalledTimes(1));
+      expect(m.recordAnswer.mock.calls[0]?.[0]).toMatchObject({ choiceId: `${idOf(s1)}-c2`, kind: 'guess' });
+      await waitFor(() => expect(screen.getByRole('button', { name: '次へ' })).toBeEnabled());
+      press({ key: 'Enter', code: 'Enter' });
+      await screen.findByRole('heading', { name: other(s1) });
+    });
+
+    it('問題の取得中は数字で解答しない（13.15）', async () => {
+      m.getQuizQuestion.mockImplementation(() => new Promise<QuizQuestion | null>(() => {}));
+      renderPage();
+      await screen.findByText('読み込み中…');
+      press({ key: '1', code: 'Digit1' });
+      press({ key: '0', code: 'Digit0' });
+      await Promise.resolve();
+      expect(m.recordAnswer).not.toHaveBeenCalled();
     });
   });
 });

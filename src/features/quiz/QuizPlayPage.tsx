@@ -41,7 +41,10 @@ import {
   type SessionState,
 } from "./session";
 import { SessionSummary } from "./SessionSummary";
+import { ShortcutHelpDialog } from "./ShortcutHelpDialog";
+import type { ShortcutAction } from "./shortcuts";
 import type { AnswerKind } from "./types";
+import { useQuizShortcuts } from "./useQuizShortcuts";
 
 const BUTTON = "tap-target focus-ring rounded border px-4 disabled:opacity-50";
 // 判定後の「次へ」を固定する位置。右手用は右下、左手用は左下。モバイルは下部導線（AppLayout の lg:hidden）の上（5.10、5.11、11.6）。
@@ -107,6 +110,8 @@ export function QuizPlayPage(): ReactElement | null {
   const questionHeading = useRef<HTMLHeadingElement>(null);
   // 「次へ」「終了」の flush 待機中か。ボタンは disabled にせず（blur 直後の click を失わないため）二重クリックを無視する
   const leaving = useRef(false);
+  // キーボードショートカットの一覧を表示しているか（13.9、13.10）
+  const [helpOpen, setHelpOpen] = useState(false);
 
   // 範囲が不正なら範囲選択へ置換遷移する（1.7）
   useEffect(() => {
@@ -253,6 +258,16 @@ export function QuizPlayPage(): ReactElement | null {
     () => saver?.getStatus() ?? IDLE,
   );
 
+  // キーボードショートカット（13.1〜13.15）。フックは早期 return より前で呼ぶ。onShortcut は下で宣言する関数
+  useQuizShortcuts(
+    {
+      phase: state.phase,
+      choiceCount: state.current?.choices.length ?? 0,
+      helpOpen,
+    },
+    onShortcut,
+  );
+
   if (range === null || rangeKey === null) return null;
 
   // 未送信・送信中のフラグ保存を待ってから遷移する。失敗なら遷移せず FlagForm の失敗表示と再試行を残す（7.6）
@@ -274,6 +289,31 @@ export function QuizPlayPage(): ReactElement | null {
       choiceId,
       clientAnswerId: crypto.randomUUID(),
     });
+  }
+
+  // ショートカットは既存の操作を呼ぶだけにして、記録・正誤・フラグの扱いをクリックと揃える（13.1、13.2、13.4、13.6）
+  function onShortcut(action: ShortcutAction) {
+    switch (action.type) {
+      case "answer": {
+        const choice = current?.choices[action.index - 1];
+        if (choice !== undefined) answer(action.kind, choice.id);
+        return;
+      }
+      case "unknown":
+        answer("unknown", null);
+        return;
+      case "next":
+        // 記録の完了までは進まない（13.13、3.5）。「次へ」ボタンと同じくフラグの保存を待ってから進む
+        if (state.recordStatus === "saved")
+          void leaveAfterFlush(() => dispatch({ type: "next" }));
+        return;
+      case "toggleHelp":
+        setHelpOpen((open) => !open);
+        return;
+      case "closeHelp":
+        setHelpOpen(false);
+        return;
+    }
   }
 
   // 読み込み失敗からの再試行。候補が未取得なら候補から、取得済みなら同じ候補で読込中へ戻して問題を取り直す
@@ -441,6 +481,8 @@ export function QuizPlayPage(): ReactElement | null {
           )}
         </>
       )}
+      {/* ショートカットの一覧はどの状態でも開ける（13.9） */}
+      <ShortcutHelpDialog open={helpOpen} onClose={() => setHelpOpen(false)} />
     </section>
   );
 }
