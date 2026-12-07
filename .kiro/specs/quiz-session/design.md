@@ -35,6 +35,7 @@
 - 出題順・セッション進行の純粋関数（`src/features/quiz/order.ts`、`session.ts`）
 - 出題範囲の選択画面、解答画面と、`APP_ROUTES` に追加する行
 - 解答画面のキーボードショートカットのキー割り当てと一覧（`src/features/quiz/shortcuts.ts`。解答画面の中だけで有効にし、他の画面や共通レイアウトのキー操作は持たない）
+- 出題時の選択肢の表示順を決める純粋関数（`src/features/quiz/choiceOrder.ts`。解答画面の表示にだけ使い、問題カタログに登録された順序は変えない）
 
 ### Out of Boundary
 
@@ -199,6 +200,10 @@ e2e/
   - `src/features/quiz/ShortcutHelpDialog.tsx`（新規）— `?` で開閉するショートカットの一覧（`<dialog>` のモーダル）
   - `src/features/quiz/QuizPlayPage.tsx` — 一覧の開閉の state を持ち、フックに現在の状態とハンドラ（解答・次へ・一覧の開閉）を渡す
   - `src/features/quiz/shortcuts.test.ts`（新規）、`ShortcutHelpDialog.test.tsx`（新規）、`QuizPlayPage.test.tsx`、`e2e/quiz.spec.ts` — テストの追加
+- 2026-12-07 の要件変更（Requirement 14）で変更するファイル（DB・RPC・`api.ts`・`session.ts`・`ChoiceList`・`shortcuts.ts` の変更なし）:
+  - `src/features/quiz/choiceOrder.ts`（新規）— 選択肢の配列を、渡された乱数関数で並べ替えた新しい配列を返す純粋関数 `shuffleChoices`
+  - `src/features/quiz/QuizPlayPage.tsx` — 問題を取得したとき、`questionLoaded` を dispatch する前に `choices` を `shuffleChoices(question.choices, Math.random)` に置き換える
+  - `src/features/quiz/choiceOrder.test.ts`（新規）、`QuizPlayPage.test.tsx`、`e2e/quiz.spec.ts` — テストの追加と、表示順に依存していた既存テストの修正
 - `supabase/seed.sql` — E2E 用に、出題対象・無効・削除の問題と途中ノードへの紐づけを含む科目と、1,050 問・1,200 キーワードの大量データ用科目を追加する（ローカル専用）
 
 ## System Flows
@@ -367,6 +372,13 @@ sequenceDiagram
 | 13.13 | 記録完了までの二重解答・次への禁止 | QuizPlayPage | 次へは `recordStatus === 'saved'` のときだけ（ボタンの `disabled` と同じ条件）、`leaving` で二重を無視。`sessionReducer` の既存の条件（3.5）も効く。自動リピート（`event.repeat`）は無視する | — |
 | 13.14 | 配置・幅によらず同じキー | shortcuts.ts | `resolveShortcut` は配置と幅を受け取らない | — |
 | 13.15 | 問題を表示していない間は解答・次へを受け付けない | shortcuts.ts | `phase` が `answering`／`judged` 以外（`loading`／`error`／`finished`）では `?` 以外を `null` | — |
+| 14.1 | 表示するたびに選択肢の順を一様な無作為で決める | choiceOrder.ts、QuizPlayPage | 取得した問題ごとに `shuffleChoices(choices, Math.random)`（Fisher–Yates）。「わからない」は `choices` に含まれない | — |
+| 14.2 | 再出題でも改めて決める | QuizPlayPage | 並べ替えは `getQuizQuestion` の結果を受け取るたびに行い、前回の順を保持しない。セッションをまたいでも保存しない | — |
+| 14.3 | 表示中は順を変えない | QuizPlayPage、session.ts | 並べ替えは `questionLoaded` の前の1回だけ。`state.current` は次の `questionLoaded` まで置き換わらない（判定・記録の再試行・フラグ・配置・一覧の開閉は `current` を変えない） | — |
+| 14.4 | 「わからない」は常に末尾 | ChoiceList | 既存のまま、`choices` の後に固定で描画する（4.1） | — |
+| 14.5 | 数字キーは表示順に対応 | QuizPlayPage、shortcuts.ts | ショートカットは `current.choices[index - 1]` を使い、`ChoiceList` も同じ `current.choices` を描画する | — |
+| 14.6 | 判定と記録は選んだ選択肢そのもの | session.ts、api.ts | `answered` は `choiceId` と `isCorrect` で判定し、`record_answer` には `choiceId` を送る（位置を使わない） | — |
+| 14.7 | 登録された順序を変えない | choiceOrder.ts、api.ts | `shuffleChoices` は入力を変更せず新しい配列を返す。DB への書き込みはない | — |
 
 ## Components and Interfaces
 
@@ -394,6 +406,7 @@ sequenceDiagram
 | shortcuts.ts | quiz | キー入力の解釈とキー割り当ての一覧 | 13.1–13.10, 13.12, 13.14, 13.15 | — | Service |
 | useQuizShortcuts.ts | quiz UI | document の `keydown` の購読 | 13.7, 13.12 | shortcuts.ts (P0) | — |
 | ShortcutHelpDialog | quiz UI | ショートカットの一覧 | 13.9, 13.11 | shortcuts.ts (P0) | — |
+| choiceOrder.ts | quiz | 選択肢の表示順の無作為化 | 14.1, 14.7 | — | Service |
 
 ### DB
 
@@ -763,6 +776,23 @@ export const SHORTCUT_HELP: readonly { keys: string; description: string; when: 
   - 新しい問題で問題文の見出し（`tabIndex=-1`、操作できる要素ではない）にフォーカスを移す既存の動作により、`1` → `Enter` の連続操作がそのまま通る。クリックで解答した場合は押したボタンが `disabled` になりフォーカスが `body` に移るため、`Enter` で次へ進める。
   - 選択肢に番号は表示しない（要件の範囲外。キーは `?` の一覧で確かめる）。
 
+#### 選択肢の表示順のシャッフル（Requirement 14、2026-12-07）
+
+- 表示の都合だけで決める順序のため、DB・RPC・`api.ts` は変えない。`getQuizQuestion` は従来どおり `position` 順の `choices` を返し、`QuizQuestion.choices` の型も変えない。
+- `choiceOrder.ts`（純粋関数。乱数は引数で受け取る）:
+  ```ts
+  // items を並べ替えた新しい配列を返す。items は変更しない。
+  // random は [0, 1) の値を返す関数。Fisher–Yates で、random が一様ならすべての並び順が等しい確率になる。
+  export function shuffleChoices<T>(items: readonly T[], random: () => number): T[];
+  ```
+  - 末尾から `i = n - 1 … 1` について `j = Math.floor(random() * (i + 1))` と `i` を入れ替える。`random()` が 1 以上を返した場合に備え、`j` は `i` を上限に丸める。
+  - 0 件・1 件はそのままの内容の新しい配列を返す。
+- `QuizPlayPage`: 問題の取得の `useEffect` で、`question !== null` のときに `{ ...question, choices: shuffleChoices(question.choices, Math.random) }` を `questionLoaded` に渡す（14.1、14.2）。乱数を action の外で作るのは、同率の問題の順序（2.3）と同じく `sessionReducer` を純粋に保つため。
+  - 並べ替えはこの1か所だけにする。`sessionReducer` は `questionLoaded` のときだけ `current` を置き換えるため、判定・記録の再試行・フラグの操作・配置の切り替え・一覧の開閉では順序が変わらない（14.3）。開発時の `StrictMode` で effect が2回走っても、先の取得は `active` で捨てられ、`questionLoaded` は `phase === 'loading'` のときの1回しか受け付けない。
+  - `ChoiceList` は受け取った `choices` の順に描画し、`key` は `c.id` のままなので、再描画で行が入れ替わらない。「わからない」は `choices` の外で末尾に描画する（14.4）。
+  - ショートカットは `current.choices[index - 1]` を引くため、画面の n 番目と一致する（14.5）。正誤は `isCorrect`、記録は `choiceId` で行うため位置に依存しない（14.6）。
+- 作問の原則で位置に依存する選択肢（「上記すべて」など）は作らないため、位置を固定する選択肢は扱わない。
+
 #### QuestionStatsBar / AnswerFeedback / SessionSummary
 
 - `QuestionStatsBar`: 「正答 3 / 出題 5（60%）」の形式。出題数 0 は「未出題」。判定後は `session.stats` の更新値を表示する（6.1〜6.3）。
@@ -891,6 +921,7 @@ erDiagram
 
 - 成績表示の色分け（Requirement 12）: `QuestionStatsBar.test.tsx` — `outcome=null` で正誤の文字が空で `border-transparent`、`'correct'` で「○ 正解」と `mark-correct`、`'incorrect'` で「× 不正解」と `mark-incorrect`（12.1、12.2、12.4、12.5）。`QuizPlayPage.test.tsx` — 正解の選択で「○ 正解」、誤答・「わからない」で「× 不正解」、「？」エリアで正解を選ぶと「○ 正解」、次の問題で正誤の文字が消える、左手用でも同じ表示（12.3、12.6、12.9）。
 - キーボードショートカット（Requirement 13）: `shortcuts.test.ts` — 判定前の `Digit1`〜`Digit9`／`Numpad1` で `normal`、`Shift`+`Digit2` で `guess`（`key` が `"` や `@` でも同じ）、`Shift`+`Numpad2` は `null`、`Digit0`／`Numpad0` で `unknown`、選択肢の数を超える数字で `null`、判定後の数字で `null`、判定後の `Enter`（非操作要素）・`n`・`N` で `next`、`target.interactive` での `Enter` は `null` だが `N` は `next`、`disabled` のボタンが `target` のときの `Enter` は `next`（`useQuizShortcuts` の `ShortcutTarget` の作り方とあわせて確かめる）、`?` で `toggleHelp`、一覧の表示中は `?`／`Escape` だけ `closeHelp` で数字・`Enter` は `null`、`ctrlKey`／`altKey`／`metaKey`／`isComposing`／`repeat`／`target.editable` で `null`、`loading`／`error`／`finished` で数字・`Enter` は `null` で `?` は有効（13.1〜13.10、13.12〜13.15）。`ShortcutHelpDialog.test.tsx` — `open` で見出しと `SHORTCUT_HELP` の全行が表示され「閉じる」にフォーカスがある、「閉じる」で `onClose`、閉じると開く前の要素にフォーカスが戻る（13.9、13.11）。`QuizPlayPage.test.tsx` — `1` で1番目、`Shift`+`Digit2` で2番目の「？」エリア、`0` で「わからない」として `recordAnswer` が呼ばれる。記録中の `Enter` は進まず、記録後の `Enter`／`N` で次の問題になる。フラグの自由入力欄で `n` や数字を入力しても解答・遷移しない。`?` で一覧が開き `Escape` で閉じる。一覧の表示中の数字では解答しない。左手用でも同じ（13.1、13.2、13.4、13.6、13.10、13.12〜13.14）。
+- 選択肢の表示順のシャッフル（Requirement 14）: `choiceOrder.test.ts` — 4 件の入力に対し、各ステップの `j` を指定する乱数列（`(j + 0.5) / (i + 1)`）を 4! = 24 通りすべて与えると、24 通りの異なる並びがちょうど1回ずつ返る（一様性。14.1）。`random = () => 0` で `[b, c, d, a]` になる。入力の配列が変わらず、返り値が別の配列で要素の集合が同じ（14.7）。0 件・1 件。`random` が 1 を返しても範囲外を参照しない。`QuizPlayPage.test.tsx` — `./choiceOrder` を `vi.mock` し、既定は入力どおり（既存のテストの `-c1`／`-c2` の前提を保つ）、各テストで逆順を返すように差し替える。逆順のとき、選択肢のボタンが逆順に並び「わからない」が最後、`1` で最後に登録した選択肢の `choiceId` が `recordAnswer` に渡り、判定と ○ がその選択肢に付く（14.1、14.4〜14.6）。判定後・記録の失敗と再試行の後・配置の切り替えの後・一覧の開閉の後も並びが同じで、`shuffleChoices` の呼び出しは問題1件につき1回（14.3）。次の問題を取得すると、その問題の `position` 順の `choices` を渡して再び呼ばれる（14.2）。
 - 配置の切り替え（Requirement 11）: `HandednessToggle.test.tsx` — 初期は「右手用」が `aria-pressed="true"`、「左手用」のクリックと Enter／Space で `onChange('left')`（11.1、11.8）。`ChoiceList.test.tsx` — `side='left'` で各行の最初の子が「？」ボタン（判定後は `mark-cell`）で `border-r` を持ち、`side='right'` で最後の子になる（11.3、11.4）。`QuizPlayPage.test.tsx` — 判定後に「左手用」に切り替えても選択・正誤・フラグの入力・成績が変わらず、「次へ」の親に `left-4` が付く。次の問題に進んでも左手用のまま（11.5、11.6）。
 
 ### E2E Tests（Playwright、ローカル Supabase、直列）
@@ -920,6 +951,7 @@ erDiagram
 
 - 成績表示の色分け（Requirement 12）は `e2e/quiz.spec.ts` に追加する: 390×844 で、判定前は成績表示に正誤の文字がない。正解を選ぶと成績表示に「○ 正解」が出て、成績表示の `boundingBox` の高さと上端が判定前と同じ。次の問題で文字が消え、誤答で「× 不正解」が出る（12.1、12.2、12.4〜12.8）。
 - キーボードショートカット（Requirement 13）は `e2e/quiz.spec.ts` に追加する: desktop で、`1` を押すと判定され「次へ」が出る。`Enter` で次の問題に進み、`Shift+Digit2` で2番目の選択肢が「？」エリアの解答として判定される（`guess` の記録は既存の `quiz-db.spec.ts` の確認に委ねる）。次の問題で `0` を押すと「わからない」が選択・誤答になる。`?` で一覧のダイアログが表示され、`Escape` で閉じて問題文の見出しにフォーカスが戻る。フラグの自由入力欄に `n1` を入力しても画面が変わらない（13.1、13.2、13.4、13.6、13.9、13.11、13.12）。
+- 選択肢の表示順のシャッフル（Requirement 14）は `e2e/quiz.spec.ts` に追加する: 4 つの選択肢（登録順 A〜D）を持つ問題だけの科目で、`page.addInitScript` で `Math.random` を `() => 0` に固定して開く。表示順が B、C、D、A で「わからない」が最後（14.1、14.4）。`1` で B が選択・判定され、記録された解答の選択肢が B（14.5、14.6）。判定後も並びが変わらない（14.3）。問題の編集画面では A〜D の登録順のまま（14.7）。既存のキーボードショートカットの E2E は、表示順を固定の前提にせず、画面の n 番目の選択肢の本文を読み取ってから期待値を決めるように直す。
 - 配置の切り替え（Requirement 11）は `e2e/quiz.spec.ts` に追加する: 390×844 で、解答画面を開くと「右手用」が選択中で「？」エリアが選択肢の右端にある。「左手用」に切り替えると「？」エリアの `boundingBox` が選択領域より左にあり、判定後の「次へ」がビューポート内の左下にあり、下端が下部導線の上端より上、最下部までスクロールしても最後の内容の下端が「次へ」の上端より上にある。次の問題でも左手用のまま。再読み込みと「終了」→再開始で右手用に戻る（11.2〜11.4、11.6、11.7、11.9）。
 
 ## Security Considerations

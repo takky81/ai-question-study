@@ -139,3 +139,14 @@
 - 決定: 一覧は `ConfirmDialog` と同じ `<dialog>` のモーダルとフォーカスを戻す方式にする。catalog の部品は import せず、quiz に置く（依存方向 quiz → catalog/types だけを守る）。
 - 合成（Synthesis）: 一覧の内容は `SHORTCUT_HELP` の定数1つを正本にし、ダイアログとテストで共有する。共通のショートカットの仕組み（アプリ全体）は、他の画面に要件がないため作らない。
 
+
+## 2026-12-07: 選択肢の表示順のシャッフル（Requirement 14）
+
+- 調査範囲: 軽量（`api.ts` の `getQuizQuestion` の `position` 順の取得、`QuizPlayPage` の問題の取得と `questionLoaded`、`sessionReducer` の `current` の更新条件、`ChoiceList` の描画順と `key`、`shortcuts.ts` の `current.choices[index - 1]`、既存のテストで表示順に依存している箇所）。外部ライブラリは使わない。
+- 発見: 表示とショートカットは同じ `state.current.choices` を使い、正誤判定（`isCorrect`）と記録（`choiceId`）は位置に依存しない。そのため取得直後に配列を並べ替えるだけで 14.3〜14.6 を満たし、`session.ts`・`ChoiceList`・`shortcuts.ts` は変えなくてよい。
+- 発見: `state.current` は `questionLoaded` のときだけ置き換わる。判定・記録の再試行・フラグ・配置・一覧の開閉は `current` を変えないので、表示中に並びが変わることはない（14.3）。
+- 発見: `QuizPlayPage.test.tsx` のショートカットのテスト（`-c1`／`-c2` を期待）と `e2e/quiz.spec.ts` のショートカットの E2E（1番目が正解、2番目が誤答を期待）が登録順の表示に依存している。
+- 決定: 並べ替えは Fisher–Yates の純粋関数 `shuffleChoices` にし、乱数関数を引数で受け取る。同率の問題の順序（2.3）と同じく、乱数は `QuizPlayPage` の dispatch の前に使い、`sessionReducer` を純粋に保つ。
+- 決定: 並べ替えた順は保存しない（DB・URL・state のいずれにも残さない）。再出題のたびに新しく決める要件（14.2）に合い、登録順（14.7）にも触れない。
+- 決定: テストでは、コンポーネントテストは `choiceOrder` を `vi.mock` で差し替え、既定を恒等にして既存の期待値を保つ。E2E は `Math.random` を `() => 0` に固定して並びを決定的にし、既存のショートカットの E2E は画面の並びを読んでから期待値を決める形に直す。
+- 合成（Synthesis）: 同率の問題の順序の乱数と、選択肢の並べ替えの乱数は目的と寿命が違う（前者はセッション中固定、後者は表示ごと）ため、共通化しない。位置を固定する選択肢は、作問の原則で位置に依存する選択肢を作らないため扱わない。

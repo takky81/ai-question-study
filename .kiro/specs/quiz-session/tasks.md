@@ -334,6 +334,30 @@
   - _Boundary: e2e/quiz.spec.ts_
   - _Requirements: 13.1, 13.2, 13.4, 13.6, 13.9, 13.11, 13.12_
 
+- [ ] 15. 変更: 出題時に選択肢の表示順をシャッフルする（2026-12-07 の Requirement 14）
+
+- [ ] 15.1 (P) 選択肢の表示順を無作為に決める関数を作る
+  - 渡された乱数関数で配列を Fisher–Yates で並べ替えた新しい配列を返し、入力の配列は変えない。乱数が 1 以上を返しても範囲外を参照しない
+  - 完了: `choiceOrder.test.ts` で、4 件の入力に 24 通りの乱数列を与えると 24 通りの異なる並びがちょうど1回ずつ返り、`random = () => 0` で `[b, c, d, a]`、入力が変わらず返り値が別の配列で要素の集合が同じ、0 件・1 件、`random` が 1 を返す場合が通り、typecheck・test が通る
+  - _Boundary: src/features/quiz/choiceOrder.ts_
+  - _Requirements: 14.1, 14.7_
+
+- [ ] 15.2 解答画面で、問題を取得するたびに選択肢を並べ替えて表示する
+  - 問題の取得の結果を `questionLoaded` に渡す前に、`choices` を並べ替えた配列に置き換える。並べ替えはこの1か所だけにし、`session.ts`・`ChoiceList`・`shortcuts.ts` は変えない
+  - `QuizPlayPage.test.tsx` では並べ替えの関数を差し替え、既定は入力どおりにして既存のテストの期待値を保つ
+  - 完了: `QuizPlayPage.test.tsx` で、逆順を返すように差し替えたとき、選択肢のボタンが逆順に並んで「わからない」が最後、`1` で最後に登録した選択肢の ID が記録に渡ってその選択肢に判定と ○ が付き、判定後・記録の失敗と再試行の後・配置の切り替えの後・一覧の開閉の後も並びが変わらず並べ替えの呼び出しが問題1件につき1回、次の問題の取得でその問題の登録順の選択肢を渡して再び呼ばれることが通り、typecheck・test・build が通る
+  - _Depends: 15.1_
+  - _Boundary: src/features/quiz/QuizPlayPage.tsx_
+  - _Requirements: 14.1, 14.2, 14.3, 14.4, 14.5, 14.6, 14.7_
+
+- [ ] 15.3 選択肢のシャッフルの E2E を追加し、表示順に依存する既存の E2E を直す
+  - 4 つの選択肢（登録順 A〜D）を持つ問題だけの科目を用意し、`Math.random` を `() => 0` に固定して開くと、表示順が B、C、D、A で「わからない」が最後、`1` で B が選択・判定されて記録された解答の選択肢が B、判定後も並びが変わらず、登録された順序（DB の `position` 順）は A〜D のままであることを確かめる
+  - 既存のキーボードショートカットの E2E は、画面の n 番目の選択肢の本文を読み取ってから期待値（正誤・記録の種類）を決める形に直す
+  - 完了: `npx playwright test e2e/quiz.spec.ts` がローカル Supabase で通る
+  - _Depends: 15.2_
+  - _Boundary: e2e/quiz.spec.ts_
+  - _Requirements: 14.1, 14.3, 14.4, 14.5, 14.6, 14.7_
+
 ## Implementation Notes
 
 - 1.1: 3テーブルの FK は on delete restrict のため、解答・SRS・フラグを作る E2E は後片付けでそれらを先に消す必要がある（GUC `quiz.write_via_rpc` を立てる直接 SQL 接続、またはテスト専用の手段）。RPC は `set_config('quiz.write_via_rpc','on', true)`（トランザクション限定）を使い、入力検証なしにこの設定を立てる公開関数を作らない。
