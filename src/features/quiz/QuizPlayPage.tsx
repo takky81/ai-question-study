@@ -22,6 +22,7 @@ import {
   recordAnswer,
   saveQuestionFlags,
 } from "./api";
+import { shuffleChoices } from "./choiceOrder";
 import { ChoiceList } from "./ChoiceList";
 import { FlagForm } from "./FlagForm";
 import { DEFAULT_HANDEDNESS, type Handedness } from "./handedness";
@@ -171,10 +172,18 @@ export function QuizPlayPage(): ReactElement | null {
     getQuizQuestion(pendingId).then(
       (question) => {
         if (!active) return;
+        // 選択肢の表示順は取得のたびにここで1回だけ決める（14.1、14.2）。reducer を純粋に保つため乱数は外で使い、
+        // 判定・再試行・配置の切り替えなどでは current を置き換えないので順序は変わらない（14.3）
         dispatch(
           question === null
             ? { type: "skipUnservable" }
-            : { type: "questionLoaded", question },
+            : {
+                type: "questionLoaded",
+                question: {
+                  ...question,
+                  choices: shuffleChoices(question.choices, Math.random),
+                },
+              },
         );
       },
       (e: unknown) => {

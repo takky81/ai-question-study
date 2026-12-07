@@ -1,4 +1,5 @@
-// 解答画面: 解いて次へ、記録失敗と再試行（同じ冪等キー）、出題対象外のスキップ、全問解答で終了表示、不正な範囲の置換遷移
+// 解答画面: 解いて次へ、記録失敗と再試行（同じ冪等キー）、出題対象外のスキップ、全問解答で終了表示、不正な範囲の置換遷移、
+// 選択肢の表示順のシャッフル
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
@@ -13,12 +14,16 @@ vi.mock('./api', () => ({
   listOpenFlags: vi.fn(),
   saveQuestionFlags: vi.fn(),
 }));
+// 選択肢の並べ替えは差し替える。既定は入力どおりの順（beforeEach で設定）にして、既存のテストの -c1／-c2 の前提を保つ
+vi.mock('./choiceOrder', () => ({ shuffleChoices: vi.fn() }));
 
 import * as api from './api';
+import { shuffleChoices } from './choiceOrder';
 import { QuizPlayPage } from './QuizPlayPage';
-import type { AnswerResult, QuizCandidate, QuizQuestion } from './types';
+import type { AnswerResult, QuizCandidate, QuizChoice, QuizQuestion } from './types';
 
 const m = vi.mocked(api);
+const shuffle = vi.mocked(shuffleChoices);
 const S1 = '11111111-1111-4111-8111-111111111111';
 const Q1 = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const Q2 = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
@@ -97,6 +102,7 @@ beforeEach(() => {
   );
   m.listOpenFlags.mockResolvedValue({ flags: [], comment: null });
   m.saveQuestionFlags.mockResolvedValue();
+  shuffle.mockImplementation((items) => [...items]);
 });
 
 async function firstStem(): Promise<string> {
@@ -568,6 +574,117 @@ describe('QuizPlayPage', () => {
       press({ key: '0', code: 'Digit0' });
       await Promise.resolve();
       expect(m.recordAnswer).not.toHaveBeenCalled();
+    });
+  });
+  describe('選択肢の表示順のシャッフル（14.1〜14.7）', () => {
+    // 登録順（position 順）が A、B、C で、最後に登録した C が正解の問題
+    function question3(id: string, stem: string): QuizQuestion {
+      return {
+        ...question(id, stem),
+        choices: [
+          { id: `${id}-a`, body: `${stem}A`, explanation: '', isCorrect: false },
+          { id: `${id}-b`, body: `${stem}B`, explanation: '', isCorrect: false },
+          { id: `${id}-c`, body: `${stem}C`, explanation: '', isCorrect: true },
+        ],
+      };
+    }
+    const idOf = (s: string) => (s === '問1' ? Q1 : Q2);
+    // n 回目の並べ替えの呼び出しに渡された選択肢の ID（汎用関数の引数は unknown に推論されるため型を付ける）
+    const shuffledIds = (n: number) => ((shuffle.mock.calls[n]?.[0] ?? []) as readonly QuizChoice[]).map((c) => c.id);
+    // 選択肢の選択領域のボタン（「？」は本文を持たない）と「わからない」を、画面の順に本文で返す
+    const shownChoices = (stem: string) =>
+      screen
+        .getAllByRole('button')
+        .map((b) => b.textContent ?? '')
+        .filter((t) => t.startsWith(stem) || t === 'わからない');
+    function press(init: { key: string; code?: string; shiftKey?: boolean }): boolean {
+      const target = document.activeElement instanceof HTMLElement ? document.activeElement : document.body;
+      return fireEvent.keyDown(target, init);
+    }
+
+    beforeEach(() => {
+      m.getQuizQuestion.mockImplementation(async (id) => (id === Q1 ? question3(Q1, '問1') : question3(Q2, '問2')));
+      m.recordAnswer.mockImplementation(async (input) =>
+        result(input.choiceId === `${input.questionId}-c`, `${input.questionId}-c`),
+      );
+      // 逆順を返す
+      shuffle.mockImplementation((items) => [...items].reverse());
+    });
+
+    it('逆順に並べ替えると選択肢が逆順に並び「わからない」が最後で、`1` で最後に登録した選択肢を記録してそれに判定と ○ を付ける（14.1、14.4〜14.7）', async () => {
+      const { container } = renderPage();
+      const s1 = await firstStem();
+      // 登録順の choices と Math.random を渡して1回だけ呼ぶ（14.1、14.7）
+      expect(shuffle).toHaveBeenCalledTimes(1);
+      expect(shuffledIds(0)).toEqual([`${idOf(s1)}-a`, `${idOf(s1)}-b`, `${idOf(s1)}-c`]);
+      expect(shuffle.mock.calls[0]?.[1]).toBe(Math.random);
+      expect(shownChoices(s1)).toEqual([`${s1}C`, `${s1}B`, `${s1}A`, 'わからない']);
+
+      await waitFor(() => expect(screen.getByRole('heading', { name: s1 })).toHaveFocus());
+      press({ key: '1', code: 'Digit1' });
+      await waitFor(() => expect(m.recordAnswer).toHaveBeenCalledTimes(1));
+      expect(m.recordAnswer.mock.calls[0]?.[0]).toMatchObject({ choiceId: `${idOf(s1)}-c`, kind: 'normal' });
+      expect(await screen.findByText('○ 正解')).toBeInTheDocument();
+      // ○ は画面の1番目（登録順の最後の C）に付き、ほかの選択肢には付かない
+      const marks = [...container.querySelectorAll('[data-testid="mark-cell"]')].map((e) => e.textContent);
+      expect(marks).toEqual(['正解', '', '']);
+      const cItem = screen.getByRole('button', { name: `${s1}C` }).closest('li') as HTMLElement;
+      expect(cItem).toHaveClass('choice-selected', 'mark-correct');
+      // 判定後も並びが変わらない（14.3）
+      expect(shownChoices(s1)).toEqual([`${s1}C`, `${s1}B`, `${s1}A`, 'わからない']);
+      expect(shuffle).toHaveBeenCalledTimes(1);
+    });
+
+    it('記録の失敗と再試行の後も並びが変わらない（14.3）', async () => {
+      const user = userEvent.setup();
+      m.recordAnswer.mockRejectedValueOnce(new Error('network'));
+      renderPage();
+      const s1 = await firstStem();
+      const order = [`${s1}C`, `${s1}B`, `${s1}A`, 'わからない'];
+      await user.click(screen.getByRole('button', { name: `${s1}B` }));
+      expect(await screen.findByText('解答を記録できませんでした')).toBeInTheDocument();
+      expect(shownChoices(s1)).toEqual(order);
+      await user.click(screen.getByRole('button', { name: '再試行' }));
+      await waitFor(() => expect(screen.getByRole('button', { name: '次へ' })).toBeEnabled());
+      expect(m.recordAnswer).toHaveBeenCalledTimes(2);
+      expect(m.recordAnswer.mock.calls[1]?.[0]).toMatchObject({ choiceId: `${idOf(s1)}-b` });
+      expect(await screen.findByText('× 不正解')).toBeInTheDocument();
+      expect(shownChoices(s1)).toEqual(order);
+      expect(shuffle).toHaveBeenCalledTimes(1);
+    });
+
+    it('フラグの操作・配置の切り替え・一覧の開閉の後も並びが変わらず、次の問題では登録順の choices で改めて呼ぶ（14.2、14.3）', async () => {
+      const user = userEvent.setup();
+      renderPage();
+      const s1 = await firstStem();
+      const order = [`${s1}C`, `${s1}B`, `${s1}A`, 'わからない'];
+      await user.click(screen.getByRole('button', { name: `${s1}A` }));
+      await screen.findByLabelText('問う価値が低い');
+      await waitFor(() => expect(screen.getByRole('button', { name: '次へ' })).toBeEnabled());
+      expect(shownChoices(s1)).toEqual(order);
+
+      await user.click(screen.getByLabelText('問う価値が低い'));
+      await waitFor(() => expect(m.saveQuestionFlags).toHaveBeenCalledTimes(1));
+      expect(shownChoices(s1)).toEqual(order);
+
+      await user.click(screen.getByRole('button', { name: '左手用' }));
+      expect(screen.getByRole('button', { name: '左手用' })).toHaveAttribute('aria-pressed', 'true');
+      expect(shownChoices(s1)).toEqual(order);
+
+      screen.getByRole('heading', { name: s1 }).focus();
+      press({ key: '?', code: 'Slash', shiftKey: true });
+      expect(await screen.findByRole('dialog', { name: 'キーボードショートカット' })).toBeInTheDocument();
+      press({ key: 'Escape', code: 'Escape' });
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(shownChoices(s1)).toEqual(order);
+      expect(shuffle).toHaveBeenCalledTimes(1);
+
+      await user.click(screen.getByRole('button', { name: '次へ' }));
+      const s2 = s1 === '問1' ? '問2' : '問1';
+      await screen.findByRole('heading', { name: s2 });
+      expect(shuffle).toHaveBeenCalledTimes(2);
+      expect(shuffledIds(1)).toEqual([`${idOf(s2)}-a`, `${idOf(s2)}-b`, `${idOf(s2)}-c`]);
+      expect(shownChoices(s2)).toEqual([`${s2}C`, `${s2}B`, `${s2}A`, 'わからない']);
     });
   });
 });
