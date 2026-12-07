@@ -87,6 +87,21 @@ function answerKinds(questionId: string): string[] {
   );
 }
 
+// 記録された解答で選んだ選択肢の本文（解答の古い順。「わからない」は空文字）
+function answeredBodies(questionId: string): string[] {
+  return sqlOk(
+    `select coalesce(c.body, '') from public.answers a left join public.choices c on c.id = a.choice_id
+     where a.question_id = '${questionId}' order by a.answered_at;`,
+  );
+}
+
+// 問題カタログに登録された選択肢の本文（登録順 = position 順）
+function registeredBodies(questionId: string): string[] {
+  return sqlOk(
+    `select body from public.choices where question_id = '${questionId}' and removed_at is null order by position;`,
+  );
+}
+
 function openFlags(questionId: string): string[] {
   return sqlOk(
     `select flag || coalesce(':' || note, '') from public.question_flags
@@ -116,8 +131,18 @@ async function createKeyword(subjectId: string, name: string, parentId: string |
   return data.id as string;
 }
 
-// 選択肢は「<stem>の正解」（正解）と「<stem>の誤答」。作成順を一意にするため1問ずつ作る
-async function createQuestion(subjectId: string, stem: string, keywordIds: string[]): Promise<string> {
+type ChoiceInput = { body: string; explanation: string; isCorrect: boolean };
+
+// 選択肢は省略時「<stem>の正解」（正解）と「<stem>の誤答」の登録順。作成順を一意にするため1問ずつ作る
+async function createQuestion(
+  subjectId: string,
+  stem: string,
+  keywordIds: string[],
+  choices: ChoiceInput[] = [
+    { body: `${stem}の正解`, explanation: `${stem}の正解の解説`, isCorrect: true },
+    { body: `${stem}の誤答`, explanation: `${stem}の誤答の解説`, isCorrect: false },
+  ],
+): Promise<string> {
   const { data, error } = await owner.rpc('save_question', {
     p: {
       id: null,
@@ -126,10 +151,7 @@ async function createQuestion(subjectId: string, stem: string, keywordIds: strin
       stem,
       explanation: `${stem}の全体解説`,
       keywordIds,
-      choices: [
-        { body: `${stem}の正解`, explanation: `${stem}の正解の解説`, isCorrect: true },
-        { body: `${stem}の誤答`, explanation: `${stem}の誤答の解説`, isCorrect: false },
-      ],
+      choices,
     },
   });
   if (error) throw error;
@@ -153,6 +175,8 @@ let guessWrongSubject: { id: string; name: string };
 let guessWrongQuestion: string;
 let keySubject: { id: string; name: string };
 let keyQuestions: string[];
+let shuffleSubject: { id: string; name: string };
+let shuffleQuestion: string;
 
 test.beforeAll(async ({}, testInfo) => {
   run = `${NAME_PREFIX}${testInfo.project.name}-${Date.now()}`;
@@ -206,6 +230,20 @@ test.beforeAll(async ({}, testInfo) => {
   const kk = await createKeyword(keySubject.id, 'ショートカット語');
   keyQuestions = [];
   for (const stem of ['鍵問1', '鍵問2', '鍵問3']) keyQuestions.push(await createQuestion(keySubject.id, stem, [kk]));
+
+  // 登録順 A〜D の4択（正解は登録順で先頭の A）
+  shuffleSubject = await createSubject('並べ替え');
+  const sk = await createKeyword(shuffleSubject.id, '並べ替え語');
+  shuffleQuestion = await createQuestion(
+    shuffleSubject.id,
+    '並問',
+    [sk],
+    (['A', 'B', 'C', 'D'] as const).map((x) => ({
+      body: `並問の選択肢${x}`,
+      explanation: `並問の選択肢${x}の解説`,
+      isCorrect: x === 'A',
+    })),
+  );
 });
 
 test.afterAll(async () => {
@@ -221,6 +259,15 @@ const treeItem = (page: Page, name: string) => page.getByRole('treeitem', { name
 const choiceItem = (page: Page, body: string) =>
   page.getByRole('listitem').filter({ has: page.getByRole('button', { name: body, exact: true }) });
 const statsBar = (page: Page) => page.locator('p', { hasText: /正答 \d+ \/ 出題 \d+（.+）/ });
+const choiceList = (page: Page) =>
+  page.getByRole('list').filter({ has: page.getByRole('button', { name: 'わからない', exact: true }) });
+
+// 画面上の選択肢の並び（「わからない」を含む）。「？」エリアのボタンは除く
+async function displayedChoices(page: Page): Promise<string[]> {
+  return choiceList(page)
+    .getByRole('button', { name: /^(?!推測で解答: )/ })
+    .allTextContents();
+}
 
 async function openStart(page: Page, subjectName: string): Promise<void> {
   await page.goto('/quiz');
@@ -834,30 +881,42 @@ test.describe('キーボードショートカット', () => {
     const heading = (stem: string) => page.getByRole('heading', { name: stem, exact: true });
     const [k1, k2, k3] = keyQuestions as [string, string, string];
 
-    // 鍵問1: 新しい問題では見出しにフォーカスがあり、1 で1番目（正解）を通常の解答として判定する（13.1）
+    // 表示順は無作為のため（14.1）、画面の n 番目の選択肢の本文を読み取ってから期待値を決める
+    const nthChoice = async (n: number) => {
+      const body = (await displayedChoices(page))[n - 1]!;
+      return { body, correct: body.endsWith('の正解') };
+    };
+
+    // 鍵問1: 新しい問題では見出しにフォーカスがあり、1 で画面の1番目を通常の解答として判定する（13.1、14.5、14.6）
     await openPlay(page, keySubject.id);
     await expect(heading('鍵問1')).toBeFocused();
     await expect(nextButton(page)).toHaveCount(0);
+    const first = await nthChoice(1);
     await page.keyboard.press('Digit1');
+    await expect(choiceItem(page, first.body)).toHaveClass(first.correct ? /mark-correct/ : /mark-incorrect/);
+    await expect(choiceItem(page, first.body)).toHaveClass(/choice-selected/);
     await expect(choiceItem(page, '鍵問1の正解')).toHaveClass(/mark-correct/);
-    await expect(choiceItem(page, '鍵問1の正解')).toHaveClass(/choice-selected/);
     await expect(nextButton(page)).toBeVisible();
     await waitSaved(page);
-    expect(answerKinds(k1)).toEqual(['normal:true']);
+    expect(answerKinds(k1)).toEqual([`normal:${first.correct}`]);
+    expect(answeredBodies(k1)).toEqual([first.body]);
 
     // 判定後、操作できる要素にフォーカスがない状態の Enter で次の問題へ（13.6）
     await expect(heading('鍵問1')).toBeFocused();
     await page.keyboard.press('Enter');
     await expect(heading('鍵問2')).toBeVisible();
 
-    // 鍵問2: Shift+2 で2番目（誤答）を「？」エリアの解答として判定する（13.2）
+    // 鍵問2: Shift+2 で画面の2番目を「？」エリアの解答として判定する（13.2、14.5、14.6）
     await expect(heading('鍵問2')).toBeFocused();
+    const second = await nthChoice(2);
     await page.keyboard.press('Shift+Digit2');
-    await expect(choiceItem(page, '鍵問2の誤答')).toHaveClass(/mark-incorrect/);
-    await expect(choiceItem(page, '鍵問2の誤答')).toHaveClass(/choice-selected/);
+    await expect(choiceItem(page, second.body)).toHaveClass(second.correct ? /mark-correct/ : /mark-incorrect/);
+    await expect(choiceItem(page, second.body)).toHaveClass(/choice-selected/);
     await expect(choiceItem(page, '鍵問2の正解')).toHaveClass(/mark-correct/);
     await waitSaved(page);
-    expect(answerKinds(k2)).toEqual(['guess:false']);
+    const k2Kinds = [`guess:${second.correct}`];
+    expect(answerKinds(k2)).toEqual(k2Kinds);
+    expect(answeredBodies(k2)).toEqual([second.body]);
 
     // フラグの自由入力欄で n1 と入力しても、文字が入るだけで次へ進まない（13.12）
     const comment = page.getByLabel('疑義の内容（自由入力）');
@@ -867,13 +926,13 @@ test.describe('キーボードショートカット', () => {
     await expect(comment).toBeFocused();
     await expect(heading('鍵問2')).toBeVisible();
     await expect(page.getByRole('dialog')).toHaveCount(0);
-    expect(answerKinds(k2)).toEqual(['guess:false']);
+    expect(answerKinds(k2)).toEqual(k2Kinds);
 
-    // 見出しにフォーカスを移すと N で次の問題へ（13.6）
+    // 見出しにフォーカスを移すと N で次の問題へ（13.6）。「？」エリアで正解した場合は guessable も記録される（7.7）
     await heading('鍵問2').focus();
     await page.keyboard.press('KeyN');
     await expect(heading('鍵問3')).toBeVisible();
-    expect(openFlags(k2)).toEqual(['comment:n1']);
+    expect(openFlags(k2)).toEqual(second.correct ? ['comment:n1', 'guessable'] : ['comment:n1']);
 
     // 鍵問3: ? で一覧が開き、Escape で閉じて見出しにフォーカスが戻る（13.9、13.11）
     await expect(heading('鍵問3')).toBeFocused();
@@ -894,6 +953,46 @@ test.describe('キーボードショートカット', () => {
     await expect(choiceItem(page, '鍵問3の正解')).toHaveClass(/mark-correct/);
     await waitSaved(page);
     expect(answerKinds(k3)).toEqual(['unknown:false']);
+  });
+});
+
+test.describe('選択肢のシャッフル', () => {
+  test('乱数を 0 に固定すると B、C、D、A の順で「わからない」が最後、1 で B を判定・記録し、判定後も並びと登録順は変わらない（14.1、14.3〜14.7）', async ({
+    page,
+  }, testInfo) => {
+    test.skip(testInfo.project.name !== 'desktop', '数字キーは PC 向けの機能のため 1280×800 で確認する');
+    const body = (x: 'A' | 'B' | 'C' | 'D') => `並問の選択肢${x}`;
+    const expected = [body('B'), body('C'), body('D'), body('A'), 'わからない'];
+
+    // Fisher–Yates の各回で j = 0 になり、登録順 A〜D が B、C、D、A に並ぶ
+    await page.addInitScript(() => {
+      Math.random = () => 0;
+    });
+    await openPlay(page, shuffleSubject.id);
+    const heading = page.getByRole('heading', { name: '並問', exact: true });
+    await expect(heading).toBeFocused();
+
+    // 表示順は無作為に決めた順で、「わからない」は末尾（14.1、14.4）
+    expect(await displayedChoices(page)).toEqual(expected);
+
+    // 1 は画面の1番目の B を選び、正誤は位置ではなく選んだ選択肢で決まる（14.5、14.6）
+    await page.keyboard.press('Digit1');
+    await expect(choiceItem(page, body('B'))).toHaveClass(/mark-incorrect/);
+    await expect(choiceItem(page, body('B'))).toHaveClass(/choice-selected/);
+    await expect(choiceItem(page, body('A'))).toHaveClass(/mark-correct/);
+    await expect(choiceItem(page, body('A'))).not.toHaveClass(/choice-selected/);
+    await waitSaved(page);
+    expect(answerKinds(shuffleQuestion)).toEqual(['normal:false']);
+    expect(answeredBodies(shuffleQuestion)).toEqual([body('B')]);
+
+    // 判定・解説の表示・フラグの操作の後も並びは変わらない（14.3）
+    expect(await displayedChoices(page)).toEqual(expected);
+    await page.getByRole('checkbox', { name: '問う価値が低い' }).check();
+    await expect.poll(() => openFlags(shuffleQuestion)).toEqual(['low_value']);
+    expect(await displayedChoices(page)).toEqual(expected);
+
+    // 問題カタログに登録された順序（position 順）は A〜D のまま（14.7）
+    expect(registeredBodies(shuffleQuestion)).toEqual([body('A'), body('B'), body('C'), body('D')]);
   });
 });
 
